@@ -1,4 +1,5 @@
 import type {
+  AutopilotStage,
   BlueprintAudit,
   BlueprintDepth,
   BlueprintFileSpec,
@@ -27,6 +28,7 @@ import type {
   SeatConfig,
   SelfUpdateResult,
   SessionSummary,
+  StreamConnectionStatus,
   StreamEvent,
   SynthesisResult,
   UpdateCheckResult,
@@ -285,10 +287,8 @@ export async function createSession(payload: {
   return data.session;
 }
 
-export async function fetchSession(
-  id: string
-): Promise<{ session: DebateSession; activeRun: boolean }> {
-  return requestJson<{ session: DebateSession; activeRun: boolean }>(
+export async function fetchSession(id: string) {
+  return requestJson<{ session: DebateSession; activeRun: boolean; autopilotStage: AutopilotStage | null }>(
     `/api/sessions/${id}`
   );
 }
@@ -553,18 +553,42 @@ export async function abortRun(sessionId: string): Promise<void> {
 
 export function subscribeSessionStream(
   sessionId: string,
-  onEvent: (event: StreamEvent) => void
+  onEvent: (event: StreamEvent) => void,
+  onStatus: (status: StreamConnectionStatus) => void
 ): () => void {
   const es = new EventSource(authorizedLink(`/api/sessions/${sessionId}/events`));
-  es.onmessage = (msg) => {
-    try {
-      const parsed = JSON.parse(msg.data) as StreamEvent;
-      onEvent(parsed);
-    } catch {
-      // ignore ping
-    }
+  let awaitingReconnect = false;
+  let closed = false;
+  let resyncedTimer: ReturnType<typeof setTimeout> | undefined;
+  es.onerror = () => {
+    if (closed) return;
+    clearTimeout(resyncedTimer);
+    awaitingReconnect = true;
+    onStatus('reconnecting');
   };
-  return () => es.close();
+  es.onmessage = (msg) => {
+    if (closed) return;
+    let parsed: StreamEvent;
+    try {
+      parsed = JSON.parse(msg.data) as StreamEvent;
+    } catch {
+      return;
+    }
+    onEvent(parsed);
+    if (closed || parsed.type !== 'session_snapshot') return;
+    if (!awaitingReconnect) {
+      onStatus('live');
+      return;
+    }
+    awaitingReconnect = false;
+    onStatus('resynced');
+    if (!closed) resyncedTimer = setTimeout(() => onStatus('live'), 2500);
+  };
+  return () => {
+    closed = true;
+    clearTimeout(resyncedTimer);
+    es.close();
+  };
 }
 
 export function getExportUrl(sessionId: string): string {

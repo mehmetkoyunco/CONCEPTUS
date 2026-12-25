@@ -9,7 +9,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom'],
-          'vendor-markdown': ['react-markdown', 'remark-gfm'],
           'vendor-icons': ['lucide-react'],
         },
       },

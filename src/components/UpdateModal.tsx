@@ -19,6 +19,7 @@ import {
   supportsWindowsAutoInstall,
 } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
+import { OverlayDialog } from './OverlayDialog.tsx';
 import type {
   DesktopUpdateProgress,
   SelfUpdateResult,
@@ -126,14 +127,12 @@ export function UpdateModal({
     : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4"
-      onClick={onClose}
+    <OverlayDialog
+      label={t('Güncelleme Merkezi', 'Update Center')}
+      onClose={onClose}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-3xl border border-white/[0.12] bg-[#0b0c10] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-md"
     >
-      <div
-        className="w-full max-w-xl rounded-3xl border border-white/[0.12] bg-[#0b0c10] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div>
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -352,6 +351,6 @@ export function UpdateModal({
           </div>
         </div>
       </div>
-    </div>
+    </OverlayDialog>
   );
 }

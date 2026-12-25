@@ -13,6 +13,7 @@ import { useI18n } from '../i18n.tsx';
 import {
   DOMAIN_OPTIONS,
   type DebateSession,
+  type StreamConnectionStatus,
   type UiMode,
   type UpdateCheckResult,
 } from '../types.ts';
@@ -21,6 +22,7 @@ export type StageTab = 'debate' | 'synthesis' | 'blueprint';
 
 interface TopBarProps {
   activeSession: DebateSession | null;
+  streamStatus: StreamConnectionStatus;
   activeStage: StageTab;
   onSelectStage: (stage: StageTab) => void;
   uiMode: UiMode;
@@ -29,6 +31,7 @@ interface TopBarProps {
   onToggleLeft: () => void;
   rightOpen: boolean;
   onToggleRight: () => void;
+  onOpenCommandPalette: () => void;
   installedCount: number;
   totalProviders: number;
   updateInfo: UpdateCheckResult | null;
@@ -44,6 +47,7 @@ const DOMAIN_SHORT_EN: Record<string, string> = {
 
 export function TopBar({
   activeSession,
+  streamStatus,
   activeStage,
   onSelectStage,
   uiMode,
@@ -52,6 +56,7 @@ export function TopBar({
   onToggleLeft,
   rightOpen,
   onToggleRight,
+  onOpenCommandPalette,
   installedCount,
   totalProviders,
   updateInfo,
@@ -62,12 +67,18 @@ export function TopBar({
     isDesktopApp() &&
     typeof window !== 'undefined' &&
     window.conceptusDesktop?.platform !== 'darwin';
+  const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 
   const hasRounds = Boolean(activeSession && activeSession.rounds.length > 0);
   const hasDebate = Boolean(activeSession && activeSession.rounds.length >= 2);
   const hasMaster = Boolean(activeSession?.synthesis?.content);
   const blueprintCount =
     activeSession?.blueprint?.files.filter((f) => f.status === 'done').length || 0;
+  const streamLabel = {
+    live: t('Canlı', 'Live'),
+    reconnecting: t('Yeniden bağlanıyor…', 'Reconnecting…'),
+    resynced: t('Yeniden eşitlendi', 'Resynced'),
+  }[streamStatus];
 
   const domainShort = activeSession
     ? lang === 'en'
@@ -78,15 +89,17 @@ export function TopBar({
 
   return (
     <header
-      className={`desktop-drag h-12 pl-4 ${
+      className={`desktop-drag h-12 px-2 sm:pl-4 ${
         desktopWin ? 'pr-[144px]' : 'pr-4'
-      } border-b border-white/[0.06] flex items-center justify-between gap-3 shrink-0 z-20 select-none`}
+      } border-b border-white/[0.06] flex items-center justify-between gap-1 sm:gap-3 shrink-0 z-20 select-none`}
     >
       {/* Left: Reopen Left Rail button + Clean Breadcrumb */}
       <div className="flex items-center gap-2.5 min-w-0">
         {!leftOpen && (
           <button
+            type="button"
             onClick={onToggleLeft}
+            aria-label={t('Oturumlar panelini aç', 'Show sessions sidebar')}
             title={t('Oturumlar panelini aç', 'Show sessions sidebar')}
             className="desktop-no-drag p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition cursor-pointer"
           >
@@ -96,16 +109,20 @@ export function TopBar({
 
         {activeSession ? (
           <div className="flex items-center gap-2 text-xs min-w-0">
-            <span className="font-semibold tracking-wider uppercase text-zinc-400 shrink-0">
+            <span className="hidden sm:inline font-semibold tracking-wider uppercase text-zinc-400 shrink-0">
               {domainShort}
             </span>
-            <span className="text-zinc-600">/</span>
+            <span className="hidden sm:inline text-zinc-600">/</span>
             <span className="font-medium text-zinc-200 truncate">
               {activeSession.title}
             </span>
+            <span role="status" title={streamLabel} className={`flex min-w-0 items-center gap-1.5 text-[11px] ${streamStatus === 'reconnecting' ? 'text-amber-300' : 'text-emerald-300'}`}>
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+              <span className="truncate">{streamLabel}</span>
+            </span>
           </div>
         ) : (
-          <span className="text-xs font-medium text-zinc-500">
+          <span className="hidden sm:inline text-xs font-medium text-zinc-500">
             {t('Yeni Fikir Stüdyosu', 'New Idea Studio')}
           </span>
         )}
@@ -113,7 +130,7 @@ export function TopBar({
 
       {/* Center: Guided 3-Stage Pipeline Rail when in a Session */}
       {activeSession && (
-        <nav className="desktop-no-drag hidden md:flex items-center gap-0.5 p-1 rounded-full bg-white/[0.03] border border-white/[0.07]">
+        <nav className="desktop-no-drag hidden xl:flex items-center gap-0.5 p-1 rounded-full bg-white/[0.03] border border-white/[0.07]">
           <button
             onClick={() => onSelectStage('debate')}
             className={`px-3 py-1 rounded-full text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5 ${
@@ -181,7 +198,18 @@ export function TopBar({
       )}
 
       {/* Right: Update Pill + TR/EN + Simple/Pro + Right Tools Toggle */}
-      <div className="desktop-no-drag flex items-center gap-2 shrink-0">
+      <div className="desktop-no-drag flex items-center gap-1 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          aria-label={t('Komut paletini aç', 'Open command palette')}
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+K Meta+K"
+          title={t('Komut paleti', 'Command palette')}
+          className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-1 font-mono text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white"
+        >
+          {mac ? '⌘K' : 'Ctrl+K'}
+        </button>
         <button
           type="button"
           onClick={onOpenUpdateModal}
@@ -211,7 +239,7 @@ export function TopBar({
 
         {/* TR | EN Language Switch */}
         <div
-          className="flex items-center p-0.5 rounded-full bg-white/[0.04] border border-white/[0.08]"
+          className="hidden sm:flex items-center p-0.5 rounded-full bg-white/[0.04] border border-white/[0.08]"
           title={t(
             'Arayüz ve yapay zekâ çıktı dili (Türkçe / English)',
             'Interface & AI output language (Türkçe / English)'
@@ -280,13 +308,16 @@ export function TopBar({
           </span>
         )}
         <button
+          type="button"
           onClick={onToggleRight}
+          aria-expanded={rightOpen}
+          aria-label={t('Bağlı araçlar paneli', 'Connected tools panel')}
           title={
             rightOpen
               ? t('Bağlı araçlar kutusunu gizle', 'Hide tools sidebar')
               : t('Bağlı araçlar kutusunu aç', 'Show tools sidebar')
           }
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition cursor-pointer hidden lg:inline-flex"
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition cursor-pointer inline-flex"
         >
           {rightOpen ? (
             <PanelRightClose className="w-4 h-4" />

@@ -24,13 +24,15 @@ import {
   extractPhasePrompts,
 } from '../utils/blueprintOverview.ts';
 import { MarkdownView } from './MarkdownView.tsx';
+import { useI18n } from '../i18n.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 
 interface BlueprintOverviewProps {
   session: DebateSession;
   detectedIdes: DetectedIde[];
   savedFolder: string | null;
   savingFolder: boolean;
-  onSaveAndCopyPrompt: (promptText: string, label: string) => Promise<boolean>;
+  onSaveAndCopyPrompt: (promptText: string) => Promise<void>;
   onOpenInIde: (ide: IdeId | 'explorer') => Promise<void>;
   onSelectFile: (fileId: string) => void;
 }
@@ -56,7 +58,8 @@ export function BlueprintOverview({
 
   const [activePhaseId, setActivePhaseId] = useState<string>(phasePrompts[0]?.id || 'phase_1');
   const [showPromptPreview, setShowPromptPreview] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { t } = useI18n();
+  const copy = useCopyFeedback();
   const [openingIde, setOpeningIde] = useState<string | null>(null);
 
   const activePhase =
@@ -71,20 +74,6 @@ export function BlueprintOverview({
   const auditScore = session.blueprint?.audit?.score;
   const isEvo = session.projectMode === 'existing_feature';
   const installedIdes = detectedIdes.filter((i) => i.installed);
-
-  async function handlePrimaryHandoff() {
-    if (!activePhase) return;
-    if (!await onSaveAndCopyPrompt(activePhase.prompt, activePhase.label)) return;
-    setCopiedId(activePhase.id);
-    setTimeout(() => setCopiedId(null), 2400);
-  }
-
-  async function handleCopyOnly() {
-    if (!activePhase) return;
-    await navigator.clipboard.writeText(activePhase.prompt);
-    setCopiedId(`${activePhase.id}_copy`);
-    setTimeout(() => setCopiedId(null), 2000);
-  }
 
   async function handleOpenIdeClick(ide: IdeId | 'explorer') {
     setOpeningIde(ide);
@@ -159,37 +148,25 @@ export function BlueprintOverview({
           {/* Primary Action + IDE Launchers */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <button
-              onClick={() => void handlePrimaryHandoff()}
+              onClick={() => void onSaveAndCopyPrompt(activePhase.prompt)}
               disabled={savingFolder}
               className="inline-flex items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-[12.5px] font-semibold text-zinc-950 shadow-sm transition-all hover:bg-white disabled:opacity-60"
             >
-              {copiedId === activePhase.id ? (
-                <Check className="h-3.5 w-3.5 text-emerald-700" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
+              <Copy className="h-3.5 w-3.5" />
               {savingFolder
-                ? 'Kaydediliyor...'
-                : copiedId === activePhase.id
-                  ? savedFolder
-                    ? `${activePhase.label} Kopyalandı`
-                    : `Kaydedildi & ${activePhase.label} Kopyalandı`
-                  : savedFolder
-                    ? `${activePhase.label} Promptunu Kopyala`
-                    : `Kaydet & ${activePhase.label} Promptunu Kopyala`}
+                ? t('Kaydediliyor…', 'Saving…')
+                : savedFolder
+                  ? t(`${activePhase.label} Promptunu Kopyala`, `Copy ${activePhase.label} Prompt`)
+                  : t(`Kaydet ve ${activePhase.label} Promptunu Kopyala`, `Save and Copy ${activePhase.label} Prompt`)}
             </button>
 
             {!savedFolder && (
               <button
-                onClick={() => void handleCopyOnly()}
+                onClick={() => void copy(activePhase.prompt)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/90 px-3 py-2 text-[11.5px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
               >
-                {copiedId === `${activePhase.id}_copy` ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-zinc-400" />
-                )}
-                Sadece Kopyala
+                <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                {t('Sadece Kopyala', 'Copy Only')}
               </button>
             )}
 
@@ -204,7 +181,7 @@ export function BlueprintOverview({
                     className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11.5px] font-medium text-indigo-200 transition-colors hover:border-indigo-400/50 hover:bg-indigo-500/20"
                   >
                     <Terminal className="h-3.5 w-3.5" />
-                    {openingIde === ide.id ? 'Açılıyor...' : `${ide.name}’de Aç`}
+                    {openingIde === ide.id ? t('Açılıyor…', 'Opening…') : t(`${ide.name} ile Aç`, `Open in ${ide.name}`)}
                     <ArrowUpRight className="h-3 w-3 opacity-70" />
                   </button>
                 ))}
@@ -213,7 +190,7 @@ export function BlueprintOverview({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/90 px-3 py-2 text-[11.5px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-zinc-400" />
-                  Klasörü Aç
+                  {t('Klasörü Aç', 'Open Folder')}
                 </button>
               </>
             )}
@@ -222,7 +199,7 @@ export function BlueprintOverview({
               onClick={() => setShowPromptPreview((v) => !v)}
               className="ml-auto inline-flex items-center gap-1 rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
             >
-              Promptu Gör
+              {showPromptPreview ? t('Promptu Gizle', 'Hide Prompt') : t('Promptu Gör', 'Preview Prompt')}
               {showPromptPreview ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (

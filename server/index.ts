@@ -25,6 +25,7 @@ import {
   extractDecisionGates,
   forkSessionScenario,
   getLiveSession,
+  getRunStatus,
   isSessionRunning,
   regenerateBlueprintFile,
   retryFailedBlueprintFiles,
@@ -684,7 +685,7 @@ app.get('/api/sessions/:id', (req, res) => {
     res.status(404).json({ error: 'Oturum bulunamadı.' });
     return;
   }
-  res.json({ session, activeRun: isSessionRunning(session.id) });
+  res.json({ session, ...getRunStatus(session.id) });
 });
 
 // Update seats / metadata (runtime validated)
@@ -788,7 +789,7 @@ app.get('/api/sessions/:id/events', (req, res) => {
     `data: ${JSON.stringify({
       type: 'session_snapshot',
       session,
-      activeRun: isSessionRunning(session.id),
+      ...getRunStatus(session.id),
     })}\n\n`
   );
 
@@ -1141,6 +1142,10 @@ app.get('/api/sessions/:id/export', (req, res) => {
   res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${slug}-rapor.md"`);
   res.send(md);
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
 });
 
 let staticMounted = false;

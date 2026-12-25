@@ -19,6 +19,7 @@ import {
 } from './prompts.ts';
 import { loadSession, saveSession } from './storage.ts';
 import type {
+  AutopilotStage,
   BlueprintAudit,
   BlueprintAuditIssue,
   BlueprintDepth,
@@ -45,6 +46,7 @@ interface ActiveRun {
   controller: AbortController;
   startedAt: number;
   session?: DebateSession;
+  autopilotStage?: AutopilotStage | null;
   onFinished?: () => void;
 }
 
@@ -61,6 +63,11 @@ export function isSessionRunning(sessionId: string): boolean {
  */
 export function getLiveSession(sessionId: string): DebateSession | null {
   return activeRuns.get(sessionId)?.session || null;
+}
+
+export function getRunStatus(sessionId: string) {
+  const run = activeRuns.get(sessionId);
+  return { activeRun: Boolean(run), autopilotStage: run?.autopilotStage ?? null };
 }
 
 export function subscribeSessionEvents(sessionId: string, res: ExpressResponse) {
@@ -92,10 +99,20 @@ function broadcast(sessionId: string, event: StreamEvent) {
   }
 }
 
+function setAutopilotStage(sessionId: string, stage: AutopilotStage | null) {
+  const run = activeRuns.get(sessionId);
+  if (!run) return;
+  run.autopilotStage = stage;
+  broadcast(sessionId, { type: 'autopilot_stage', stage, activeRun: true });
+}
+
 function finishRun(id: string, controller: AbortController) {
   const run = activeRuns.get(id);
   if (run?.controller !== controller) return;
   activeRuns.delete(id);
+  if (run.autopilotStage) {
+    broadcast(id, { type: 'autopilot_stage', stage: null, activeRun: false });
+  }
   run.onFinished?.();
 }
 
@@ -529,32 +546,21 @@ export async function startAutoPilot(
     try {
       // Stage 1: Round 1 (Blind)
       if (session.rounds.length === 0 && !controller.signal.aborted) {
-        broadcast(sessionId, {
-          type: 'autopilot_stage',
-          stage: 'Oto-Pilot 1/3 · Bağımsız fikirler toplanıyor...',
-        });
+        setAutopilotStage(sessionId, 'round_one');
         await executeRoundInternal(sessionId, session, controller);
       }
 
       // Stage 2: Round 2 (Cross Debate)
       if (session.rounds.length === 1 && !controller.signal.aborted) {
-        broadcast(sessionId, {
-          type: 'autopilot_stage',
-          stage: 'Oto-Pilot 2/3 · Ajanlar fikirleri çarpıştırıyor...',
-        });
+        setAutopilotStage(sessionId, 'round_two');
         await executeRoundInternal(sessionId, session, controller);
       }
 
       // Stage 3: Master Decision
       if (!controller.signal.aborted) {
-        broadcast(sessionId, {
-          type: 'autopilot_stage',
-          stage: 'Oto-Pilot 3/3 · Master Karar sentezleniyor...',
-        });
+        setAutopilotStage(sessionId, 'synthesis');
         await executeSynthesisInternal(sessionId, session, controller, options.judge);
       }
-
-      broadcast(sessionId, { type: 'autopilot_stage', stage: '' });
     } catch (err: any) {
       broadcast(sessionId, {
         type: 'error',
@@ -916,10 +922,7 @@ export async function startBlueprintGeneration(
     try {
       // Wave 0: Lock Canonical PROJECT_CONTRACT.json before parallel file generation (eliminates cross-file naming/route drift!)
       if (!controller.signal.aborted) {
-        broadcast(sessionId, {
-          type: 'autopilot_stage',
-          stage: 'Dalga 0 · Kanonik Proje Sözleşmesi (PROJECT_CONTRACT.json) kilitleniyor...',
-        });
+        setAutopilotStage(sessionId, 'blueprint_contract');
         const contract = await generateProjectContractInternal(
           session,
           { provider: options.provider, model: options.model },
@@ -930,7 +933,7 @@ export async function startBlueprintGeneration(
           saveSession(session);
           broadcast(sessionId, { type: 'blueprint_contract_ready', contract });
         }
-        broadcast(sessionId, { type: 'autopilot_stage', stage: '' });
+        setAutopilotStage(sessionId, null);
       }
 
       const runSpec = async (spec: BlueprintFileSpec, wave1Digest?: string) => {

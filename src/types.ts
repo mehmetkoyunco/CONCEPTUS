@@ -429,9 +429,12 @@ export interface DesktopUpdateProgress {
   message?: string;
 }
 
+export type AutopilotStage = 'round_one' | 'round_two' | 'synthesis' | 'blueprint_contract';
+export type StreamConnectionStatus = 'live' | 'reconnecting' | 'resynced';
+
 export type StreamEvent =
-  | { type: 'session_snapshot'; session: DebateSession; activeRun: boolean }
-  | { type: 'autopilot_stage'; stage: string }
+  | { type: 'session_snapshot'; session: DebateSession; activeRun: boolean; autopilotStage: AutopilotStage | null }
+  | { type: 'autopilot_stage'; stage: AutopilotStage | null; activeRun: boolean }
   | { type: 'round_started'; round: DebateRound }
   | { type: 'seat_started'; roundNumber: number; seatId: string }
   | { type: 'seat_delta'; roundNumber: number; seatId: string; delta: string }

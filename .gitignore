@@ -7,6 +7,9 @@ release/
 
 # Local user data, sessions & exports (never publish personal ideas)
 data/
+!/src/data/
+/src/data/*
+!/src/data/showcaseFixture.ts
 exports/
 
 # Secrets & environment

@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Code2,
   Copy,
   Download,
   Edit3,
@@ -29,6 +29,7 @@ import {
   Trash2,
   Wand2,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -71,6 +72,8 @@ import {
 } from '../utils/blueprintRouting.ts';
 import { BlueprintOverview } from './BlueprintOverview.tsx';
 import { MarkdownView } from './MarkdownView.tsx';
+import { OverlayDialog } from './OverlayDialog.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 
 const OVERVIEW_ID = '__overview__';
 
@@ -153,9 +156,10 @@ export function BlueprintStage({
     return hasDone ? OVERVIEW_ID : session.blueprint?.files[0]?.id || null;
   });
   const [editMode, setEditMode] = useState(false);
+  const [rawSource, setRawSource] = useState(false);
   const [draftContent, setDraftContent] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copy = useCopyFeedback();
   const [savedFolder, setSavedFolder] = useState<string | null>(
     session.blueprint?.savedFolderPath || null
   );
@@ -535,18 +539,16 @@ export function BlueprintStage({
       let folderPath: string | undefined;
       if (!savedFolder && !useLinkedRepo) {
         const picked = await pickLocalFolder('CONCEPTUS — MD Paketi');
-        if (!picked.folderPath) return false;
+        if (!picked.folderPath) return;
         folderPath = picked.folderPath;
       }
       const result = await saveBlueprintToLocalFolder(session.id, {
         folderPath, useLinkedRepo, includeAntigravityRules, includeClaudeMd, includeCursorRules,
       });
       setSavedFolder(result.folderPath);
-      await navigator.clipboard.writeText(`${result.folderPath}\n\n${promptText}`);
-      return true;
+      await copy(`${result.folderPath}\n\n${promptText}`);
     } catch (err: any) {
       setError(err?.message || 'Devir tamamlanamadı.');
-      return false;
     } finally {
       setSavingFolder(false);
     }
@@ -554,10 +556,13 @@ export function BlueprintStage({
 
   const handleOpenInIde = async (ide: IdeId | 'explorer') => {
     if (!savedFolder) return;
+    setExportMenuOpen(false);
     setError(null);
-    const res = await openFolderInIde(savedFolder, ide);
-    if (!res.ok && res.error) {
-      setError(res.error);
+    try {
+      const res = await openFolderInIde(savedFolder, ide);
+      if (!res.ok) setError(t(res.error || 'Klasör açılamadı.', 'Could not open the folder.'));
+    } catch {
+      setError(t('Klasör açılamadı.', 'Could not open the folder.'));
     }
   };
 
@@ -699,12 +704,12 @@ export function BlueprintStage({
 
             {doneCount > 0 && !showPlanner && !activeRun && (
               <>
-                {/* Unified Export Popover (Clean Default: Only Universal MDs + AGENTS.md; Cursor & CLAUDE strictly opt-in) */}
-                <div className="relative">
+                <div>
                   <button
                     type="button"
                     onClick={() => setExportMenuOpen((v) => !v)}
                     disabled={savingFolder}
+                    aria-haspopup="dialog"
                     className="glass-pill inline-flex items-center gap-1.5 text-xs px-3.5 py-2 rounded-full text-zinc-100 border-[#3fd0c9]/35 hover:border-[#3fd0c9]/60 cursor-pointer disabled:opacity-40"
                   >
                     {savingFolder ? (
@@ -712,17 +717,47 @@ export function BlueprintStage({
                     ) : (
                       <FolderDown className="w-3.5 h-3.5 text-[#3fd0c9]" />
                     )}
-                    {t('Kaydet / İndir', 'Save / Export')}
+                    {savingFolder ? t('Klasöre kaydediliyor…', 'Saving to folder…') : t('Dışa Aktar ve IDE’ye Aç', 'Export & Handoff')}
                     <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
                   </button>
 
                   {exportMenuOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-30"
-                        onClick={() => setExportMenuOpen(false)}
-                      />
-                      <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/[0.12] bg-[#101218] shadow-2xl p-2 z-40 space-y-1">
+                    <OverlayDialog
+                      label={t('Dışa Aktar ve IDE’ye Aç', 'Export & Handoff')}
+                      onClose={() => setExportMenuOpen(false)}
+                      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-2xl border border-white/15 bg-[#101218] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/65"
+                    >
+                      <div className="space-y-1 p-3">
+                        <div className="flex items-center justify-between gap-2 px-2 pb-1">
+                          <h2 className="text-sm font-semibold">{t('Dışa Aktar ve IDE’ye Aç', 'Export & Handoff')}</h2>
+                          <button type="button" onClick={() => setExportMenuOpen(false)} aria-label={t('Kapat', 'Close')} className="rounded-md p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white">
+                            <X aria-hidden="true" className="size-4" />
+                          </button>
+                        </div>
+                        <a
+                          data-initial-focus
+                          href={getBlueprintZipUrl(session.id, {
+                            includeAntigravityRules,
+                            includeClaudeMd,
+                            includeCursorRules,
+                          })}
+                          download
+                          onClick={() => setExportMenuOpen(false)}
+                          className="flex w-full items-center gap-2.5 rounded-xl bg-indigo-400/15 px-3 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-400/25"
+                        >
+                          <Archive className="w-3.5 h-3.5 shrink-0" />
+                          {t(`ZIP Paketini İndir (${doneCount} MD)`, `Download ZIP Bundle (${doneCount} MD)`)}
+                        </a>
+                        {activeFile?.content && (
+                          <button
+                            type="button"
+                            onClick={() => { handleDownloadSingle(activeFile); setExportMenuOpen(false); }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs hover:bg-white/[0.06]"
+                          >
+                            <FileCode2 className="w-3.5 h-3.5 shrink-0 text-indigo-300" />
+                            <span className="min-w-0 truncate">{t('Tek MD İndir', 'Download Single MD')}: {activeFile.filename}</span>
+                          </button>
+                        )}
                         {session.repoMeta && (
                           <button
                             type="button"
@@ -731,7 +766,7 @@ export function BlueprintStage({
                           >
                             <FolderGit2 className="w-3.5 h-3.5 shrink-0" />
                             <span className="truncate">
-                              {session.repoMeta.rootName}/docs’a Kaydet
+                              {t(`${session.repoMeta.rootName}/docs Klasörüne Kaydet`, `Save to ${session.repoMeta.rootName}/docs`)}
                             </span>
                           </button>
                         )}
@@ -742,22 +777,29 @@ export function BlueprintStage({
                           className="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
                         >
                           <FolderOpen className="w-3.5 h-3.5 text-[#3fd0c9] shrink-0" />
-                          <span>{t('Klasör Seç & Kaydet', 'Choose Folder & Save')}</span>
+                          <span>{t('Klasöre Kaydet…', 'Save to Folder…')}</span>
                         </button>
 
-                        <a
-                          href={getBlueprintZipUrl(session.id, {
-                            includeAntigravityRules,
-                            includeClaudeMd,
-                            includeCursorRules,
-                          })}
-                          download
-                          onClick={() => setExportMenuOpen(false)}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-100 hover:bg-white/[0.06]"
-                        >
-                          <Archive className="w-3.5 h-3.5 text-[#958fff] shrink-0" />
-                          <span>{t(`.ZIP Olarak İndir (${doneCount} MD)`, `Download .ZIP (${doneCount} MDs)`)}</span>
-                        </a>
+                        <div className="mt-2 border-t border-white/[0.08] px-3 pt-2">
+                          <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                            {t('IDE’ye Aktar', 'IDE Handoff')}
+                          </p>
+                          {!savedFolder ? (
+                            <p className="py-2 text-xs text-zinc-400">{t('Bir editörde açmak için önce paketi bir klasöre kaydet.', 'Save the bundle to a folder before opening it in an editor.')}</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5 py-2">
+                              {installedIdes.map((ide) => (
+                                <button key={ide.id} type="button" onClick={() => void handleOpenInIde(ide.id)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-400/15 px-2.5 py-1.5 text-xs text-indigo-100 hover:bg-indigo-400/25">
+                                  <Terminal aria-hidden="true" className="size-3" />
+                                  {t(`${ide.name} ile Aç`, `Open in ${ide.name}`)}
+                                </button>
+                              ))}
+                              <button type="button" onClick={() => void handleOpenInIde('explorer')} className="rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-xs hover:bg-white/10">
+                                {t('Klasörü Aç', 'Open Folder')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
 
                         <div className="border-t border-white/[0.08] my-1.5 pt-2 px-3 pb-1 space-y-2">
                           <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
@@ -815,7 +857,7 @@ export function BlueprintStage({
                           </button>
                         </div>
                       </div>
-                    </>
+                    </OverlayDialog>
                   )}
                 </div>
 
@@ -823,24 +865,11 @@ export function BlueprintStage({
                 <div className="inline-flex items-center rounded-full bg-[#f7f8f8] text-[#060709] p-0.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(starterBuildPrompt);
-                      setCopiedId('starter-prompt');
-                      setTimeout(() => setCopiedId(null), 1800);
-                    }}
+                    onClick={() => void copy(starterBuildPrompt)}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-full hover:bg-black/5 transition cursor-pointer"
                   >
-                    {copiedId === 'starter-prompt' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                        {t('Kopyalandı', 'Copied')}
-                      </>
-                    ) : (
-                      <>
-                        <Rocket className="w-3.5 h-3.5" />
-                        {t('Başlatma Promptu', 'Copy Build Prompt')}
-                      </>
-                    )}
+                    <Rocket className="w-3.5 h-3.5" />
+                    {t('Başlatma Promptu', 'Copy Build Prompt')}
                   </button>
                   <button
                     type="button"
@@ -1008,7 +1037,7 @@ export function BlueprintStage({
                       key={ide.id}
                       type="button"
                       onClick={() => void handleOpenInIde(ide.id)}
-                      title={`${ide.name} ile proje klasörünü aç`}
+                      title={t(`${ide.name} ile proje klasörünü aç`, `Open project folder in ${ide.name}`)}
                       className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#7c74ff]/20 hover:bg-[#7c74ff]/35 text-[#dbd8ff] border border-[#7c74ff]/35 cursor-pointer shrink-0"
                     >
                       <Terminal className="w-2.5 h-2.5" />
@@ -1021,7 +1050,7 @@ export function BlueprintStage({
                       onClick={() => void openLocalFolderInExplorer(savedFolder)}
                       className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#4cc58a]/20 hover:bg-[#4cc58a]/30 text-white cursor-pointer shrink-0"
                     >
-                      Klasör
+                      {t('Klasörü Aç', 'Open Folder')}
                     </button>
                   )}
                 </div>
@@ -1760,29 +1789,40 @@ export function BlueprintStage({
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        {activeFile.status === 'done' && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {activeFile.content && activeFile.status !== 'error' && !editMode && (
+                          <div role="group" aria-label={t('Belge görünümü', 'Document view')} className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/25 p-0.5">
+                            <button
+                              type="button"
+                              aria-pressed={!rawSource}
+                              onClick={() => setRawSource(false)}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${rawSource ? 'text-zinc-400 hover:text-white' : 'bg-white/15 text-white'}`}
+                            >
+                              <Eye aria-hidden="true" className="size-3.5" />
+                              {t('Önizleme', 'Preview')}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={rawSource}
+                              onClick={() => setRawSource(true)}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${rawSource ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`}
+                            >
+                              <Code2 aria-hidden="true" className="size-3.5" />
+                              {t('Ham Kaynak', 'Raw Source')}
+                            </button>
+                          </div>
+                        )}
+                        {activeFile.status === 'done' && !editMode && (
                           <button
+                            type="button"
                             onClick={() => {
-                              if (editMode) setEditMode(false);
-                              else {
-                                setDraftContent(activeFile.content);
-                                setEditMode(true);
-                              }
+                              setDraftContent(activeFile.content);
+                              setEditMode(true);
                             }}
                             className="glass-pill inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full text-zinc-300 hover:text-white cursor-pointer"
                           >
-                            {editMode ? (
-                              <>
-                                <Eye className="w-3.5 h-3.5" />
-                                Önizle
-                              </>
-                            ) : (
-                              <>
-                                <Edit3 className="w-3.5 h-3.5" />
-                                Düzenle
-                              </>
-                            )}
+                            <Edit3 aria-hidden="true" className="size-3.5" />
+                            {t('Kaynağı Düzenle', 'Edit Source')}
                           </button>
                         )}
 
@@ -1816,20 +1856,12 @@ export function BlueprintStage({
                         </button>
 
                         <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(activeFile.content);
-                            setCopiedId(activeFile.id);
-                            setTimeout(() => setCopiedId(null), 1500);
-                          }}
+                          onClick={() => void copy(activeFile.content)}
                           disabled={!activeFile.content}
-                          title="Kopyala"
+                          aria-label={t('Dosyayı kopyala', 'Copy file')}
                           className="glass-pill p-1.5 rounded-full text-zinc-300 hover:text-white cursor-pointer disabled:opacity-40"
                         >
-                          {copiedId === activeFile.id ? (
-                            <Check className="w-3.5 h-3.5 text-[#4cc58a]" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
+                          <Copy className="w-3.5 h-3.5" />
                         </button>
 
                         <button
@@ -1838,7 +1870,7 @@ export function BlueprintStage({
                           className="glass-pill inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full text-zinc-200 hover:text-white cursor-pointer disabled:opacity-40"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          İndir
+                          {t('Tek MD İndir', 'Download Single MD')}
                         </button>
                       </div>
                     </div>
@@ -1943,7 +1975,7 @@ export function BlueprintStage({
                       </div>
                     )}
 
-                    <div className="p-5 flex-1 overflow-y-auto max-h-[68vh]">
+                    <div key={activeFile.id} className="p-5 flex-1 overflow-y-auto max-h-[68vh]">
                       {activeFile.status === 'error' ? (
                         <div className="rounded-2xl bg-[#ff7a6e]/10 border border-[#ff7a6e]/30 p-5 text-xs text-[#ffb4ad] space-y-4">
                           <div>
@@ -2018,6 +2050,7 @@ export function BlueprintStage({
                       ) : editMode ? (
                         <div className="space-y-3">
                           <textarea
+                            aria-label={t('Markdown kaynağını düzenle', 'Edit Markdown source')}
                             value={draftContent}
                             onChange={(e) => setDraftContent(e.target.value)}
                             rows={22}
@@ -2028,20 +2061,26 @@ export function BlueprintStage({
                               onClick={() => setEditMode(false)}
                               className="glass-pill px-3.5 py-1.5 rounded-full text-xs text-zinc-300 cursor-pointer"
                             >
-                              Vazgeç
+                              {t('Vazgeç', 'Cancel')}
                             </button>
                             <button
                               onClick={handleSaveEdit}
                               disabled={savingEdit}
                               className="btn-white px-4 py-1.5 text-xs cursor-pointer"
                             >
-                              {savingEdit ? 'Kaydediliyor...' : 'Kaydet'}
+                              {savingEdit ? t('Kaydediliyor…', 'Saving…') : t('Değişiklikleri Kaydet', 'Save Changes')}
                             </button>
                           </div>
                         </div>
                       ) : activeFile.content ? (
                         <>
-                          <MarkdownView content={activeFile.content} />
+                          {rawSource ? (
+                            <pre className="overflow-x-auto rounded-xl border border-white/10 bg-black/30 p-4 text-xs leading-relaxed text-zinc-200">
+                              <code>{activeFile.content}</code>
+                            </pre>
+                          ) : (
+                            <MarkdownView content={activeFile.content} showOutline />
+                          )}
                           {activeFile.status === 'running' && (
                             <span className="inline-block w-2 h-4 ml-1 bg-[#958fff] animate-pulse align-middle rounded-sm" />
                           )}
