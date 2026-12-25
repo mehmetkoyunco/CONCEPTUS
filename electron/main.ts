@@ -11,7 +11,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from 'e
 import { openFolderInIde } from '../server/ideLauncher.ts';
 import { startConceptusServer } from '../server/index.ts';
 import type { IdeId } from '../server/types.ts';
-import { checkForUpdates, GITHUB_REPO, extractSha256ForFile, isAllowedUpdateHost } from '../server/updater.ts';
+import { checkForUpdates, extractSha256ForFile, getVerifiedWindowsUpdateUrls, isAllowedUpdateHost } from '../server/updater.ts';
 
 let mainWindow: BrowserWindow | null = null;
 let localServer: Server | null = null;
@@ -316,14 +316,7 @@ ipcMain.handle(
     try {
       if (process.platform !== 'win32') throw new Error('Windows kurulumu bu platformda kullanılamaz.');
       const release = await checkForUpdates(true);
-      const version = release.latestVersion;
-      if (!release.updateAvailable || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Doğrulanmış yeni sürüm bulunamadı.');
-      const rawName = `CONCEPTUS-Setup-${version}.exe`;
-      const base = `https://github.com/${GITHUB_REPO}/releases/download/v${version}`;
-      const urlStr = base + '/' + rawName;
-      const checksumsUrl = base + '/SHA256SUMS.txt';
-      if (release.setupAsset?.url !== urlStr || release.checksumsUrl !== checksumsUrl)
-        throw new Error('Paket adresi resmî sürüm kaydıyla eşleşmiyor.');
+      const { filename: rawName, url: urlStr, checksumsUrl } = getVerifiedWindowsUpdateUrls(release);
       const updatesDir = path.join(app.getPath('temp'), 'conceptus-updates');
       fs.mkdirSync(updatesDir, { recursive: true });
       const destPath = path.join(fs.mkdtempSync(path.join(updatesDir, 'install-')), rawName);

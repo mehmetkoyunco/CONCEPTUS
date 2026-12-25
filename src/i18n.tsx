@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
 export type AppLang = 'tr' | 'en';
 
@@ -27,15 +27,16 @@ function detectInitialLang(): AppLang {
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<AppLang>(detectInitialLang);
 
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
   const setLang = (next: AppLang) => {
     setLangState(next);
     try {
       localStorage.setItem('conceptus_lang', next);
     } catch {
       // ignore
-    }
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = next;
     }
   };
 

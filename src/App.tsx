@@ -60,126 +60,7 @@ import {
   type UiMode,
   type UpdateCheckResult,
 } from './types.ts';
-
-function pickFrom(info: ProviderInfo | undefined, candidates: string[], fallback: string): string {
-  if (!info) return fallback;
-  for (const id of candidates) {
-    if (info.models.some((m) => m.id === id)) return id;
-  }
-  return info.models[1]?.id || info.models[0]?.id || fallback;
-}
-
-function buildSeatsForPreset(
-  providers: ProviderInfo[],
-  preset: SimplePresetId = 'balanced'
-): SeatConfig[] {
-  const byId = new Map(providers.map((p) => [p.id, p]));
-  const seats: SeatConfig[] = [];
-
-  const agy = byId.get('antigravity');
-  if (agy && agy.installed) {
-    const geminiMap: Record<SimplePresetId, string[]> = {
-      fast: ['gemini-3.8-flash-medium', 'gemini-3.8-flash-low', 'gemini-4-neon-low'],
-      balanced: ['gemini-4-neon-medium', 'gemini-4-argon-medium', 'gemini-4-neon-high'],
-      deep: ['gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-argon-high'],
-    };
-    const claudeMap: Record<SimplePresetId, string[]> = {
-      fast: ['claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'gemini-3.8-flash-high'],
-      balanced: ['claude-opus-5-5-medium', 'claude-sonnet-5-5-high', 'claude-opus-5-5-high'],
-      deep: ['claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-sonnet-5-5-high'],
-    };
-
-    seats.push({
-      id: 'seat_agy_gemini',
-      label: 'Gemini · Mimar',
-      provider: 'antigravity',
-      model: pickFrom(agy, geminiMap[preset], 'auto'),
-      role: 'chief_architect',
-      effort: 'default',
-      economyMode: preset === 'fast',
-      enabled: true,
-    });
-
-    seats.push({
-      id: 'seat_agy_claude',
-      label: 'Claude · Risk',
-      provider: 'antigravity',
-      model: pickFrom(agy, claudeMap[preset], 'auto'),
-      role: 'risk_auditor',
-      effort: 'default',
-      economyMode: preset === 'fast',
-      enabled: true,
-    });
-  }
-
-  const codex = byId.get('codex');
-  if (codex) {
-    const codexMap: Record<SimplePresetId, string[]> = {
-      fast: ['gpt-5.6-luna', 'gpt-6-luna'],
-      balanced: ['gpt-6-luna', 'gpt-5.6-terra'],
-      deep: ['gpt-6-luna', 'gpt-5.6-terra'],
-    };
-    seats.push({
-      id: 'seat_codex_1',
-      label: 'Codex · MVP',
-      provider: 'codex',
-      model: pickFrom(codex, codexMap[preset], 'default'),
-      role: 'mvp_pragmatist',
-      effort: preset === 'fast' ? 'low' : preset === 'deep' ? 'high' : 'medium',
-      economyMode: preset !== 'deep',
-      enabled: codex.installed,
-    });
-  }
-
-  const claude = byId.get('claude');
-  if (claude) {
-    seats.push({
-      id: 'seat_claude_1',
-      label: 'Claude Code · Ürün',
-      provider: 'claude',
-      model: preset === 'deep' ? 'opus' : preset === 'fast' ? 'haiku' : 'sonnet',
-      role: 'product_ux',
-      effort: 'default',
-      economyMode: preset === 'fast',
-      enabled: claude.installed && (preset === 'deep' || !(agy && agy.installed)),
-    });
-  }
-
-  const geminiCli = byId.get('gemini');
-  if (geminiCli && geminiCli.installed && preset === 'deep' && seats.filter((s) => s.enabled).length < 4) {
-    seats.push({
-      id: 'seat_gemini_cli',
-      label: 'Gemini CLI · Ölçek',
-      provider: 'gemini',
-      model: pickFrom(geminiCli, ['gemini-2.5-pro', 'auto'], 'auto'),
-      role: 'growth_strategist',
-      effort: 'default',
-      economyMode: false,
-      enabled: true,
-    });
-  }
-
-  if (seats.filter((s) => s.enabled).length === 1) {
-    const base = seats.find((s) => s.enabled)!;
-    const info = byId.get(base.provider);
-    const altModel =
-      info?.models.find(
-        (m) => m.id !== base.model && m.id !== 'default' && m.id !== 'auto'
-      )?.id || base.model;
-    seats.push({
-      id: 'seat_counter_2',
-      label: `${info?.name || base.provider} · Risk`,
-      provider: base.provider,
-      model: altModel,
-      role: 'risk_auditor',
-      effort: base.effort,
-      economyMode: base.economyMode,
-      enabled: true,
-    });
-  }
-
-  return seats;
-}
+import { buildSeatsForPreset, reconcilePresetSeats } from './utils/seatPresets.ts';
 
 function pickDefaultJudge(
   providers: ProviderInfo[],
@@ -204,7 +85,7 @@ function pickDefaultJudge(
 }
 
 export default function App() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [poolHealth, setPoolHealth] = useState<ProviderPoolHealth[]>([]);
   const [probingPools, setProbingPools] = useState(false);
@@ -215,6 +96,9 @@ export default function App() {
     preventDowngrade: true,
   });
   const [loadingProviders, setLoadingProviders] = useState(true);
+  const [providerLoadFailed, setProviderLoadFailed] = useState(false);
+  const [loadingIdes, setLoadingIdes] = useState(true);
+  const [ideLoadFailed, setIdeLoadFailed] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSession, setActiveSession] = useState<DebateSession | null>(null);
   const [activeStage, setActiveStage] = useState<StageTab>('debate');
@@ -223,6 +107,7 @@ export default function App() {
   const [extractingGates, setExtractingGates] = useState(false);
   const [draftSeats, setDraftSeats] = useState<SeatConfig[]>([]);
   const [activePreset, setActivePreset] = useState<SimplePresetId>('balanced');
+  const activePresetRef = useRef<SimplePresetId>(activePreset);
   const [uiMode, setUiMode] = useState<UiMode>(() => {
     const saved = localStorage.getItem('conceptus_ui_mode');
     return saved === 'pro' ? 'pro' : 'simple';
@@ -272,6 +157,7 @@ export default function App() {
   };
 
   const handleApplySimplePreset = (preset: SimplePresetId) => {
+    activePresetRef.current = preset;
     setActivePreset(preset);
     if (providers.length > 0) {
       setDraftSeats(buildSeatsForPreset(providers, preset));
@@ -297,10 +183,25 @@ export default function App() {
       setFallbackPolicy(state.fallbackPolicy);
       setPoolHealth(state.poolHealth);
       setDraftSeats((prev) =>
-        prev.length === 0 ? buildSeatsForPreset(state.providers, activePreset) : prev
+        reconcilePresetSeats(prev, state.providers, activePresetRef.current)
       );
+      setProviderLoadFailed(false);
+    } catch {
+      setProviderLoadFailed(true);
     } finally {
       setLoadingProviders(false);
+    }
+  }, []);
+
+  const loadIdes = useCallback(async (refresh = false) => {
+    setLoadingIdes(true);
+    try {
+      setDetectedIdes(await fetchDetectedIdes(refresh));
+      setIdeLoadFailed(false);
+    } catch {
+      setIdeLoadFailed(true);
+    } finally {
+      setLoadingIdes(false);
     }
   }, []);
 
@@ -365,8 +266,8 @@ export default function App() {
   useEffect(() => {
     void loadProviders(false);
     void loadSessionsList();
-    void fetchDetectedIdes(false).then(setDetectedIdes);
-  }, [loadProviders, loadSessionsList]);
+    void loadIdes();
+  }, [loadProviders, loadIdes, loadSessionsList]);
 
   useEffect(() => {
     if (!activeSession?.id) return;
@@ -765,7 +666,7 @@ export default function App() {
 
       if (payload.autoPilot) {
         const judge = pickDefaultJudge(providers.filter(p => !created.allowedProviders || created.allowedProviders.includes(p.id)), payload.seats);
-        setAutopilotStage('Oto-Pilot başlatılıyor...');
+        setAutopilotStage(t('Oto-Pilot başlatılıyor...', 'Starting Autopilot...'));
         await triggerAutoPilot(created.id, { seats: payload.seats, judge });
       } else {
         await triggerRound(created.id, undefined, payload.seats);
@@ -817,7 +718,7 @@ export default function App() {
       catch (err) {
         const persisted = await fetchSession(id).catch(() => null);
         if (persisted) setActiveSession(prev => prev?.id === id ? persisted.session : prev);
-        window.alert(err instanceof Error ? err.message : 'Kararlar kaydedilemedi.');
+        window.alert(t(err instanceof Error ? err.message : 'Kararlar kaydedilemedi.', 'Could not save decisions.'));
       }
     });
   };
@@ -1038,6 +939,29 @@ export default function App() {
             if (!updateInfo) void handleCheckUpdates(false);
           }}
         />
+
+        {(providerLoadFailed || ideLoadFailed) && (
+          <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0b44c]/40 bg-[#f0b44c]/10 px-4 py-3 text-sm text-[#fde3a7]">
+            <div role="alert">
+              {providerLoadFailed && <p>{t('Yerel AI araçları yüklenemedi.', 'Could not load local AI tools.')}</p>}
+              {ideLoadFailed && <p>{t('Yerel kod editörleri yüklenemedi.', 'Could not load local code editors.')}</p>}
+              <p className="text-xs">{t('CONCEPTUS başlatıcısındaki özel bağlantıyı açtığından emin ol ve tekrar dene.', 'Make sure you opened the private link from the CONCEPTUS launcher, then retry.')}</p>
+            </div>
+            <button
+              type="button"
+              className="btn-white shrink-0 rounded-full px-4 py-2 text-xs disabled:opacity-50"
+              disabled={(providerLoadFailed && loadingProviders) || (ideLoadFailed && loadingIdes)}
+              onClick={() => {
+                if (providerLoadFailed) void loadProviders(true);
+                if (ideLoadFailed) void loadIdes(true);
+              }}
+            >
+              {(providerLoadFailed && loadingProviders) || (ideLoadFailed && loadingIdes)
+                ? t('Yeniden deneniyor...', 'Retrying...')
+                : t('Tekrar Dene', 'Retry')}
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 flex min-h-0 overflow-hidden gap-3">
           <div

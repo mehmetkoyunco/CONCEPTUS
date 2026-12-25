@@ -11,7 +11,7 @@ import type {
 const execFileAsync = promisify(execFile);
 
 export const APP_VERSION = '5.3.4';
-export const GITHUB_REPO = 'MehmetKoyun0/CONCEPTUS';
+export const GITHUB_REPO = 'mehmetkoyunco/CONCEPTUS';
 const RELEASE_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const RELEASE_WEB_LATEST_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -55,6 +55,21 @@ export function isAllowedUpdateHost(urlStr: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function getVerifiedWindowsUpdateUrls(release: UpdateCheckResult) {
+  const version = release.latestVersion;
+  if (!release.updateAvailable || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error('Doğrulanmış yeni sürüm bulunamadı.');
+  }
+  const filename = `CONCEPTUS-Setup-${version}.exe`;
+  const base = `https://github.com/${GITHUB_REPO}/releases/download/v${version}`;
+  const url = `${base}/${filename}`;
+  const checksumsUrl = `${base}/SHA256SUMS.txt`;
+  if (release.setupAsset?.url !== url || release.checksumsUrl !== checksumsUrl) {
+    throw new Error('Paket adresi resmî sürüm kaydıyla eşleşmiyor.');
+  }
+  return { filename, url, checksumsUrl };
 }
 
 export function extractSha256ForFile(

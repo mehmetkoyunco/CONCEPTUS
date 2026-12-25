@@ -78,9 +78,11 @@ async function main() {
 
   process.chdir(ROOT_DIR);
   if (await checkHealth(port)) {
-    console.log(`[CONCEPTUS] Zaten calisiyor: ${url}`);
+    console.log(`[CONCEPTUS] Sunucu zaten çalışıyor: ${url}`);
+    console.log('Bu sunucuya daha önce giriş yaptığın tarayıcı profilinde yukarıdaki adresi açabilirsin.');
+    console.log('Yeni bir tarayıcı veya gizli pencere için ilk başlatma terminalinde yazan özel bağlantıyı kullan. Bu bağlantıyı paylaşma.');
+    console.log('Bağlantıyı bulamıyorsan, çalışan işlemi kendi terminalinde Ctrl+C ile durdurup aynı komutu yeniden çalıştır. Yeni başlatıcı yeni bir özel bağlantı yazacak.');
     if (openBrowser) openUrl(url);
-    console.log('Yeni tarayıcı profili için çalışan başlatıcının özel bağlantısını kullanın.');
     return;
   }
 

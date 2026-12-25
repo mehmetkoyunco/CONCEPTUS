@@ -32,19 +32,19 @@ Most people jump straight into an AI coding tool with a vague 2-line prompt — 
 ## Quick Start
 
 ### Option 1 — Native Desktop App (Recommended · No Node.js Required)
-Download the latest release from the **[Official Download Page](https://conceptus-ivory.vercel.app/download)** or **[GitHub Releases (Latest)](https://github.com/MehmetKoyun0/CONCEPTUS/releases/latest)**:
-- **Windows Installer (`CONCEPTUS-Setup-5.3.4.exe`)** — Silent in-app updates (SHA-256 and matching Authenticode publisher verified), frameless dark window, native OS folder picker, zero terminal
-- **Windows Portable (`CONCEPTUS-5.3.4-Portable.exe`)** — Standalone `.exe` (zero install)
-- **macOS (`.dmg`) & Linux (`.AppImage`)** — Available on every tagged GitHub Release alongside **`SHA256SUMS.txt`**
+Download the latest release from the **[Official Download Page](https://mehmetkoyunco.github.io/CONCEPTUS/download.html)** or **[GitHub Releases (Latest)](https://github.com/mehmetkoyunco/CONCEPTUS/releases/latest)**:
+- **Windows Installer (`CONCEPTUS-Setup-<version>.exe`)** — Silent in-app updates (SHA-256 and matching Authenticode publisher verified), frameless dark window, native OS folder picker, no terminal required
+- **Windows Portable (`CONCEPTUS-<version>-Portable.exe`)** — Standalone `.exe` (zero install)
+- **macOS (`.dmg`) & Linux (`.AppImage`)** — Download a build for your platform from the release assets, alongside **`SHA256SUMS.txt`**
 
-Build the Windows desktop installer from source:
+Build the Windows desktop installer from source with Node.js `>=22.12.0`:
 ```bash
 npm install
 npm run desktop:build   # Outputs release/CONCEPTUS-Setup-<version>.exe & Portable.exe
 ```
 
 ### Option 2 — CLI / Local Browser Mode (Developers)
-- **Node.js 20+**
+- **Node.js `>=22.12.0`**
 - At least **1 installed AI CLI** signed in with your existing subscription:
   - [Antigravity CLI (`agy`)](https://antigravity.google)
   - [Claude Code (`claude`)](https://docs.anthropic.com/en/docs/claude-code)
@@ -85,7 +85,8 @@ CONCEPTUS is designed as a **local-first desktop & localhost studio**, with clea
 
 - **What stays strictly on your machine:** All session histories (`data/sessions/*.json`, written atomically), exported `.md` packs, cooldown state, and preferences stay exclusively on your local disk. CONCEPTUS operates **no backend cloud database and collects zero telemetry**.
 - **What is sent externally:** When you run a debate, clarify an idea, probe quotas, or generate blueprints, your prompt and attached context are passed to the **local AI CLI tools you choose** (`agy`, `claude`, `codex`, `gemini`), which communicate with their respective model providers under your own account and privacy terms.
-- **Port-Pinned Localhost & Desktop Isolation:** Express binds exclusively to `127.0.0.1` and accepts CORS / `Origin` headers strictly from CONCEPTUS’s own bound port (blocking both external sites AND foreign localhost ports with `403`). Electron enables `contextIsolation`, `sandbox`, and `nodeIntegration: false`, and enforces **fail-closed `SHA256SUMS.txt` verification** on every desktop update (if the checksum file is missing, unreachable, or mismatched, the downloaded installer is deleted and aborted). Local API endpoints are unauthenticated for single-user desktop/CLI usage (trust boundary = local processes on your machine).
+- **Authenticated Loopback API:** Express listens only on `127.0.0.1` and validates the request Host and browser Origin. Except for the health endpoint, API requests require a per-process credential from the launcher. Session streams and export links can use a separate read credential. Keep launch and export links private.
+- **Desktop Isolation & Updates:** Electron enables `contextIsolation` and `sandbox`, and disables Node integration in the renderer. The Windows in-app updater rejects installers that fail `SHA256SUMS.txt` verification or do not have a valid Authenticode signature matching the running app’s publisher.
 - **CLI Read-Only / Sandbox Guardrails:** CLI runs use separate argument arrays (`shell: false`) with provider restrictions (`codex exec -s read-only`, `claude --safe-mode --tools ""`, `agy --disable-slash-commands --sandbox`, `gemini --approval-mode plan`).
 - **Best-Effort Secret Filtering (Not a Guarantee):** Both the local repo scanner and manual file uploader enforce file size limits, skip sensitive filenames (`.env*`, `.pem`, `.key`, `id_rsa`, `*secret*`, `*credential*`, `service-account*.json`), and redact common key/token formats (`sk-*`, `AIza*`, `ghp_*`, `github_pat_*`, `AKIA*`, `xox*`, PEM private keys, `Bearer` tokens). Pattern-based filtering is **best-effort** and cannot catch every custom secret format — never paste production credentials directly into prompts.
 

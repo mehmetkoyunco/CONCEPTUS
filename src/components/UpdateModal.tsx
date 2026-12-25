@@ -16,6 +16,7 @@ import {
   isDesktopApp,
   runWebSelfUpdate,
   subscribeDesktopUpdateProgress,
+  supportsWindowsAutoInstall,
 } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import type {
@@ -51,20 +52,21 @@ export function UpdateModal({
 }: UpdateModalProps) {
   const { t, lang } = useI18n();
   const desktop = isDesktopApp();
+  const windowsAutoInstall = supportsWindowsAutoInstall();
   const [desktopProgress, setDesktopProgress] = useState<DesktopUpdateProgress | null>(null);
   const [desktopRunning, setDesktopRunning] = useState(false);
   const [webUpdating, setWebUpdating] = useState(false);
   const [webResult, setWebResult] = useState<SelfUpdateResult | null>(null);
 
   useEffect(() => {
-    if (!desktop) return;
+    if (!windowsAutoInstall) return;
     return subscribeDesktopUpdateProgress((prog) => {
       setDesktopProgress(prog);
       if (prog.stage === 'error') {
         setDesktopRunning(false);
       }
     });
-  }, [desktop]);
+  }, [windowsAutoInstall]);
 
   if (!open) return null;
 
@@ -72,9 +74,11 @@ export function UpdateModal({
   const latestVersion = updateInfo?.latestVersion || currentVersion;
   const available = Boolean(updateInfo?.updateAvailable);
   const offline = updateInfo?.status === 'offline';
+  const setupAsset = windowsAutoInstall && available && updateInfo?.checksumsUrl ? updateInfo.setupAsset : undefined;
+  const releaseUrl = updateInfo?.releaseUrl || 'https://github.com/mehmetkoyunco/CONCEPTUS/releases';
 
   const handleDesktopInstall = async () => {
-    if (!updateInfo?.setupAsset) return;
+    if (!setupAsset) return;
     setDesktopRunning(true);
     setDesktopProgress({
       stage: 'downloading',
@@ -82,9 +86,9 @@ export function UpdateModal({
       message: t('Güncelleme başlatılıyor...', 'Starting update...'),
     });
     const res = await downloadAndInstallDesktopUpdate({
-      url: updateInfo.setupAsset.url,
-      filename: updateInfo.setupAsset.name,
-      checksumsUrl: updateInfo.checksumsUrl,
+      url: setupAsset.url,
+      filename: setupAsset.name,
+      checksumsUrl: updateInfo?.checksumsUrl,
     });
     if (!res.ok) {
       setDesktopRunning(false);
@@ -147,9 +151,11 @@ export function UpdateModal({
                 {t('CONCEPTUS Güncelleme Merkezi', 'CONCEPTUS Update Center')}
               </h2>
               <p className="text-[11px] text-zinc-400">
-                {desktop
+                {windowsAutoInstall
                   ? t('Masaüstü Stüdyosu · SHA-256 Doğrulamalı', 'Desktop Studio · SHA-256 Verified')
-                  : t('Yerel Web Stüdyosu · GitHub Releases Senkronu', 'Local Web Studio · GitHub Releases Sync')}
+                  : desktop
+                    ? t('Masaüstü Stüdyosu · GitHub Sürümleri', 'Desktop Studio · GitHub Releases')
+                    : t('Yerel Web Stüdyosu · GitHub Releases Senkronu', 'Local Web Studio · GitHub Releases Sync')}
               </p>
             </div>
           </div>
@@ -293,20 +299,18 @@ export function UpdateModal({
             </label>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {updateInfo?.releaseUrl && (
-                <a
-                  href={updateInfo.releaseUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="glass-pill inline-flex items-center gap-1.5 text-xs px-3.5 py-2 rounded-full text-zinc-200 hover:text-white"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  GitHub
-                </a>
-              )}
+              <a
+                href={releaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="glass-pill inline-flex items-center gap-1.5 text-xs px-3.5 py-2 rounded-full text-zinc-200 hover:text-white"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                {t('GitHub Sürümlerini Aç', 'Open GitHub Releases')}
+              </a>
 
               {/* Desktop 1-Click Verified Update */}
-              {desktop && available && updateInfo?.setupAsset && (
+              {setupAsset && (
                 <button
                   type="button"
                   onClick={() => void handleDesktopInstall()}
@@ -319,8 +323,8 @@ export function UpdateModal({
                     <Download className="w-3.5 h-3.5" />
                   )}
                   {t(
-                    `İndir & Güncelle (${formatMB(updateInfo.setupAsset.sizeBytes) || '.exe'})`,
-                    `Download & Update (${formatMB(updateInfo.setupAsset.sizeBytes) || '.exe'})`
+                    `İndir & Güncelle (${formatMB(setupAsset.sizeBytes) || '.exe'})`,
+                    `Download & Update (${formatMB(setupAsset.sizeBytes) || '.exe'})`
                   )}
                 </button>
               )}
@@ -344,18 +348,6 @@ export function UpdateModal({
                 </button>
               )}
 
-              {/* Direct .exe download fallback for non-git web mode */}
-              {!desktop && !updateInfo?.isGitRepo && updateInfo?.setupAsset && (
-                <a
-                  href={updateInfo.setupAsset.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-white inline-flex items-center gap-1.5 text-xs px-4 py-2"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {t(`Setup v${latestVersion} İndir`, `Download Setup v${latestVersion}`)}
-                </a>
-              )}
             </div>
           </div>
         </div>
