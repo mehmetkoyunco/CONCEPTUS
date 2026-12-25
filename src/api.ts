@@ -153,6 +153,13 @@ export function isDesktopApp(): boolean {
   return Boolean(typeof window !== 'undefined' && window.conceptusDesktop?.isDesktop);
 }
 
+export function supportsWindowsAutoInstall(): boolean {
+  if (typeof window === 'undefined') return false;
+  const desktop = window.conceptusDesktop;
+  return desktop?.isDesktop === true && desktop.platform === 'win32' &&
+    typeof desktop.downloadAndInstallUpdate === 'function';
+}
+
 export async function openLocalFolderInExplorer(folderPath: string): Promise<void> {
   if (typeof window !== 'undefined' && window.conceptusDesktop?.openFolderInExplorer) {
     await window.conceptusDesktop.openFolderInExplorer(folderPath);
@@ -165,14 +172,10 @@ export async function openLocalFolderInExplorer(folderPath: string): Promise<voi
 }
 
 export async function fetchDetectedIdes(refresh = false): Promise<DetectedIde[]> {
-  try {
-    const data = await requestJson<{ ides: DetectedIde[] }>(
-      `/api/system/ides${refresh ? '?refresh=1' : ''}`
-    );
-    return data.ides || [];
-  } catch {
-    return [];
-  }
+  const data = await requestJson<{ ides: DetectedIde[] }>(
+    `/api/system/ides${refresh ? '?refresh=1' : ''}`
+  );
+  return data.ides || [];
 }
 
 export async function openFolderInIde(

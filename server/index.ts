@@ -505,7 +505,7 @@ app.get('/api/system/ides', async (req, res) => {
     const ides = await detectInstalledIdes(force);
     res.json({ ides });
   } catch {
-    res.json({ ides: [] });
+    res.status(500).json({ error: 'Kod editörleri algılanamadı.' });
   }
 });
 

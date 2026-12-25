@@ -1,6 +1,6 @@
-const GITHUB_REPO = 'MehmetKoyun0/CONCEPTUS';
-const VERSION = '5.3.4';
-const RELEASE_CACHE_KEY = 'conceptus_latest_release_v1';
+const GITHUB_REPO = 'mehmetkoyunco/CONCEPTUS';
+const FALLBACK_VERSION = '5.3.3';
+const RELEASE_CACHE_KEY = 'conceptus_latest_release_v2';
 const RELEASE_CACHE_TTL_MS = 15 * 60 * 1000;
 let activeRelease = null;
 
@@ -207,14 +207,19 @@ function formatSizeMB(bytes) {
 
 function wireReleaseUrls(rel) {
   const base = `https://github.com/${GITHUB_REPO}`;
-  const ver = (rel && rel.version) || VERSION;
-  const setup = (rel && rel.setupUrl) || `${base}/releases/latest/download/CONCEPTUS-Setup-${ver}.exe`;
-  const portable = (rel && rel.portableUrl) || `${base}/releases/latest/download/CONCEPTUS-${ver}-Portable.exe`;
-  const sums = (rel && rel.sumsUrl) || `${base}/releases/latest/download/SHA256SUMS.txt`;
-  const releasePage = (rel && rel.releaseUrl) || `${base}/releases`;
+  const ver = rel?.version || FALLBACK_VERSION;
+  const fallback = `${base}/releases/download/v${FALLBACK_VERSION}`;
+  const releasePage = rel?.releaseUrl || `${base}/releases/latest`;
+  const setup = rel ? rel.setupUrl || releasePage : `${fallback}/CONCEPTUS-Setup-${ver}.exe`;
+  const portable = rel ? rel.portableUrl || releasePage : `${fallback}/CONCEPTUS-${ver}-Portable.exe`;
+  const mac = rel ? rel.macUrl || releasePage : `${fallback}/CONCEPTUS-${ver}-arm64.dmg`;
+  const linux = rel ? rel.linuxUrl || releasePage : `${fallback}/CONCEPTUS-${ver}.AppImage`;
+  const sums = rel ? rel.sumsUrl || releasePage : `${fallback}/SHA256SUMS.txt`;
 
   document.querySelectorAll('[data-href="setup"]').forEach((a) => a.setAttribute('href', setup));
   document.querySelectorAll('[data-href="portable"]').forEach((a) => a.setAttribute('href', portable));
+  document.querySelectorAll('[data-href="mac"]').forEach((a) => a.setAttribute('href', mac));
+  document.querySelectorAll('[data-href="linux"]').forEach((a) => a.setAttribute('href', linux));
   document.querySelectorAll('[data-href="sums"]').forEach((a) => a.setAttribute('href', sums));
   document.querySelectorAll('[data-href="repo"]').forEach((a) => a.setAttribute('href', base));
   document.querySelectorAll('[data-href="releases"]').forEach((a) => a.setAttribute('href', releasePage));
@@ -222,8 +227,8 @@ function wireReleaseUrls(rel) {
   document.querySelectorAll('[data-href="license"]').forEach((a) => a.setAttribute('href', `${base}/blob/main/LICENSE`));
 
   const isEn = document.documentElement.lang === 'en';
-  const setupMB = rel && rel.setupSize ? ` (${formatSizeMB(rel.setupSize)})` : ' (118 MB)';
-  const portableMB = rel && rel.portableSize ? ` (${formatSizeMB(rel.portableSize)})` : ' (108 MB)';
+  const setupMB = rel?.setupSize ? ` (${formatSizeMB(rel.setupSize)})` : '';
+  const portableMB = rel?.portableSize ? ` (${formatSizeMB(rel.portableSize)})` : '';
   const setupFilename = (rel && rel.setupName) || `CONCEPTUS-Setup-${ver}.exe`;
 
   document.querySelectorAll('[data-release-version]').forEach((el) => {
@@ -253,6 +258,19 @@ function wireReleaseUrls(rel) {
     el.setAttribute('data-en', en);
     el.textContent = isEn ? en : tr;
   });
+  const macArch = /-arm64\.dmg$/i.test(mac) ? ' (Apple Silicon)' : /-x64\.dmg$/i.test(mac) ? ' (Intel)' : '';
+  for (const [id, hasAsset, tr, en] of [
+    ['mac', !rel || rel.macUrl, `macOS .dmg indir${macArch}`, `Download macOS .dmg${macArch}`],
+    ['linux', !rel || rel.linuxUrl, 'Linux AppImage indir', 'Download Linux AppImage'],
+  ]) {
+    document.querySelectorAll(`[data-href="${id}"]`).forEach((el) => {
+      const trLabel = hasAsset ? tr : 'GitHub Sürümlerini Aç';
+      const enLabel = hasAsset ? en : 'Open GitHub Releases';
+      el.setAttribute('data-tr', trLabel);
+      el.setAttribute('data-en', enLabel);
+      el.textContent = isEn ? enLabel : trLabel;
+    });
+  }
 
   const shaCmd = `Get-FileHash .\\${setupFilename} -Algorithm SHA256`;
   document.querySelectorAll('[data-sha-copy]').forEach((btn) => {
@@ -308,15 +326,18 @@ async function syncLatestGitHubRelease() {
     });
     if (!res.ok) return;
     const data = await res.json();
-    const version = String(data.tag_name || '').replace(/^v/i, '').trim() || VERSION;
+    const version = String(data.tag_name || '').replace(/^v/i, '').trim();
+    if (!version) return;
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const setupAsset = assets.find((a) => /CONCEPTUS-Setup-.*\.exe$/i.test(a.name || ''));
     const portableAsset = assets.find((a) => /CONCEPTUS-.*Portable\.exe$/i.test(a.name || ''));
+    const macAsset = assets.find((a) => /\.dmg$/i.test(a.name || ''));
+    const linuxAsset = assets.find((a) => /\.AppImage$/i.test(a.name || ''));
     const sumsAsset = assets.find((a) => /^SHA256SUMS\.txt$/i.test(a.name || ''));
 
     activeRelease = {
       version,
-      releaseUrl: data.html_url || `https://github.com/${GITHUB_REPO}/releases`,
+      releaseUrl: data.html_url || `https://github.com/${GITHUB_REPO}/releases/latest`,
       publishedAt: data.published_at || '',
       notes: String(data.body || '').trim(),
       setupUrl: setupAsset ? setupAsset.browser_download_url : '',
@@ -324,6 +345,8 @@ async function syncLatestGitHubRelease() {
       setupSize: setupAsset ? Number(setupAsset.size || 0) : 0,
       portableUrl: portableAsset ? portableAsset.browser_download_url : '',
       portableSize: portableAsset ? Number(portableAsset.size || 0) : 0,
+      macUrl: macAsset?.browser_download_url || '',
+      linuxUrl: linuxAsset?.browser_download_url || '',
       sumsUrl: sumsAsset ? sumsAsset.browser_download_url : '',
     };
 

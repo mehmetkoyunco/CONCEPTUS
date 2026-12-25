@@ -48,6 +48,7 @@ import {
   MAX_UPLOAD_FILES,
   redactUploadedSecrets,
 } from '../utils/fileSafety.ts';
+import { getUsableSeats } from '../utils/seatPresets.ts';
 import { SeatEditorList } from './SeatEditorList.tsx';
 
 interface SetupStageProps {
@@ -80,66 +81,77 @@ interface SetupStageProps {
   submitting: boolean;
 }
 
-const SAMPLE_IDEAS: { label: string; title: string; domain: DomainMode; text: string }[] = [
+const SAMPLE_IDEAS: { label: string; labelEn: string; title: string; domain: DomainMode; text: string; textEn: string }[] = [
   {
     label: 'Dolaptaki malzemelerden tarif',
+    labelEn: 'Recipes from fridge ingredients',
     title: 'DolapSef',
     domain: 'app_product',
     text: 'Evdeki dolapta kalan malzemeleri yazdığımda ne pişirebileceğimi öneren, eksik kalan malzemeleri tek tıkla alışveriş listesine ekleyen ve israfı azaltan aşırı sade bir yemek uygulaması yapmak istiyorum.',
+    textEn: 'Build a simple cooking app that suggests meals from ingredients I already have, adds missing ingredients to a shopping list in one click, and reduces food waste.',
   },
   {
     label: 'Abonelik & bütçe takipçisi',
+    labelEn: 'Subscription & budget tracker',
     title: 'AboneTakip',
     domain: 'app_product',
     text: 'Kişisel aboneliklerimi (Netflix, Spotify, bulut ve AI araçları) takip eden, yenileme tarihinden 3 gün önce uyaran ve aylık gerçek sabit giderimi tek ekranda gösteren minimal bir uygulama yapmak istiyorum.',
+    textEn: 'Build a simple app that tracks my subscriptions, alerts me three days before renewal, and shows monthly recurring expenses on one screen.',
   },
   {
     label: 'Esnaf WhatsApp randevu sistemi',
+    labelEn: 'WhatsApp bookings for small businesses',
     title: 'EsnafFlow',
     domain: 'app_product',
     text: 'Küçük hizmet işletmeleri için müşterilerin WhatsApp üzerinden yazdığı mesajlarla otomatik randevu oluşturan, çakışmayı önleyen ve akşam tek mesajla günlük özet veren sıfır dashboard’lu bir sistem kurmak istiyorum.',
+    textEn: 'Help small businesses book appointments from WhatsApp messages, prevent scheduling conflicts, and receive a daily summary in one message without using a dashboard.',
   },
 ];
 
 const PLATFORM_CHIPS = [
-  { id: 'web', label: 'Web Uygulaması', spec: 'Web Uygulaması (Tarayıcı / Responsive)' },
-  { id: 'mobile', label: 'Mobil (iOS & Android)', spec: 'Mobil Uygulama (iOS & Android)' },
-  { id: 'pwa', label: 'Web + Mobil (PWA)', spec: 'Offline-first PWA (Web + Mobil kurulum)' },
-  { id: 'desktop', label: 'Masaüstü', spec: 'Yerel Masaüstü Uygulaması (Windows / macOS)' },
-  { id: 'extension', label: 'Tarayıcı Eklentisi', spec: 'Chrome / Edge Tarayıcı Eklentisi (Manifest V3)' },
-  { id: 'cli_api', label: 'CLI / API', spec: 'Geliştirici CLI aracı veya Backend API servisi' },
+  { id: 'web', label: 'Web Uygulaması', labelEn: 'Web App', spec: 'Web Uygulaması (Tarayıcı / Responsive)' },
+  { id: 'mobile', label: 'Mobil (iOS & Android)', labelEn: 'Mobile (iOS & Android)', spec: 'Mobil Uygulama (iOS & Android)' },
+  { id: 'pwa', label: 'Web + Mobil (PWA)', labelEn: 'Web + Mobile (PWA)', spec: 'Offline-first PWA (Web + Mobil kurulum)' },
+  { id: 'desktop', label: 'Masaüstü', labelEn: 'Desktop', spec: 'Yerel Masaüstü Uygulaması (Windows / macOS)' },
+  { id: 'extension', label: 'Tarayıcı Eklentisi', labelEn: 'Browser Extension', spec: 'Chrome / Edge Tarayıcı Eklentisi (Manifest V3)' },
+  { id: 'cli_api', label: 'CLI / API', labelEn: 'CLI / API', spec: 'Geliştirici CLI aracı veya Backend API servisi' },
 ];
 
 const BUDGET_CHIPS = [
-  { id: 'zero', label: 'Sıfır Maliyet (Ücretsiz)', spec: 'Aylık 0 USD işletme maliyeti; harici ücretli API veya sunucu zorunluluğu yok' },
-  { id: 'mvp', label: 'Hızlı MVP (1–2 Hafta)', spec: 'Tek geliştiriciyle 1–2 haftada çıkacak yalın MVP kapsamı' },
-  { id: 'saas', label: 'Ölçeklenebilir SaaS', spec: 'Çok kullanıcılı, abonelik/ödeme hazır ölçeklenebilir SaaS mimarisi' },
+  { id: 'zero', label: 'Sıfır Maliyet (Ücretsiz)', labelEn: 'Zero Operating Cost', spec: 'Aylık 0 USD işletme maliyeti; harici ücretli API veya sunucu zorunluluğu yok' },
+  { id: 'mvp', label: 'Hızlı MVP (1–2 Hafta)', labelEn: 'Fast MVP (1–2 Weeks)', spec: 'Tek geliştiriciyle 1–2 haftada çıkacak yalın MVP kapsamı' },
+  { id: 'saas', label: 'Ölçeklenebilir SaaS', labelEn: 'Scalable SaaS', spec: 'Çok kullanıcılı, abonelik/ödeme hazır ölçeklenebilir SaaS mimarisi' },
 ];
 
 const DESIGN_PRESETS = [
   {
     id: 'apple_dark_glass',
     label: 'Apple Dark Glass',
+    labelEn: 'Apple Dark Glass',
     spec: 'Apple Dark Liquid Glass (#060709 obsidian tuval, frosted yarı saydam kartlar, Montserrat/Inter, beyaz yüksek kontrastlı pill CTA butonlar, minimal 3-bölgeli düzen)',
   },
   {
     id: 'minimal_light',
     label: 'Minimalist SaaS Light',
+    labelEn: 'Minimalist SaaS Light',
     spec: 'Minimalist SaaS Light (#FAFAFA temiz açık zemin, ince #E5E7EB sınırlar, yüksek tipografi hiyerarşisi, sade indigo birincil aksan, bol nefes alanı)',
   },
   {
     id: 'warm_mobile',
     label: 'Sıcak Mobil Tüketici',
+    labelEn: 'Warm Consumer Mobile',
     spec: 'Sıcak Tüketici Mobil Dili (yumuşak 20px kartlar, sıcak krem/mercan vurgu, tek elle başparmak navigasyonu, yüksek okunurluklu görsel kartlar)',
   },
   {
     id: 'fintech_clean',
     label: 'Fintech & Analitik',
+    labelEn: 'Fintech & Analytics',
     spec: 'Fintech & Analitik Dili (keskin veri tabloları, monospace rakamlar, güven veren derin lacivert + zümrüt aksan, düşük gürültülü KPI kartları)',
   },
   {
     id: 'dev_terminal',
     label: 'Geliştirici / Terminal',
+    labelEn: 'Developer / Terminal',
     spec: 'Geliştirici / Terminal Dili (kompakt yoğunluk, klavye kısayolu öncelikli, yüksek kontrastlı monospace kod/komut blokları)',
   },
 ];
@@ -214,7 +226,7 @@ export function SetupStage({
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const activeSeatCount = seats.filter((s) => s.enabled).length;
+  const activeSeatCount = getUsableSeats(seats, providers).length;
 
   const installedPools = poolHealth.filter((p) => p.installed);
   const blockedPoolSet = new Set(
@@ -283,7 +295,7 @@ export function SetupStage({
     const warnings: string[] = [];
     const files = selected.slice(0, MAX_UPLOAD_FILES);
     if (selected.length > MAX_UPLOAD_FILES) {
-      warnings.push(`Tek seferde en fazla ${MAX_UPLOAD_FILES} dosya eklenebilir.`);
+      warnings.push(t(`Tek seferde en fazla ${MAX_UPLOAD_FILES} dosya eklenebilir.`, `You can attach up to ${MAX_UPLOAD_FILES} files at a time.`));
     }
 
     const chunks: string[] = [];
@@ -291,12 +303,13 @@ export function SetupStage({
 
     for (const file of files) {
       if (isBlockedUploadFilename(file.name)) {
-        warnings.push(`"${file.name}" hassas dosya adı nedeniyle güvenlik gereği atlandı.`);
+        warnings.push(t(`"${file.name}" hassas dosya adı nedeniyle güvenlik gereği atlandı.`, `Skipped "${file.name}" because its name suggests it may contain sensitive data.`));
         continue;
       }
       if (file.size > MAX_UPLOAD_FILE_BYTES) {
         warnings.push(
-          `"${file.name}" çok büyük (${(file.size / 1024).toFixed(0)} KB; üst sınır ${Math.round(MAX_UPLOAD_FILE_BYTES / 1024)} KB).`
+          t(`"${file.name}" çok büyük (${(file.size / 1024).toFixed(0)} KB; üst sınır ${Math.round(MAX_UPLOAD_FILE_BYTES / 1024)} KB).`,
+            `"${file.name}" is too large (${(file.size / 1024).toFixed(0)} KB; limit: ${Math.round(MAX_UPLOAD_FILE_BYTES / 1024)} KB).`)
         );
         continue;
       }
@@ -310,7 +323,8 @@ export function SetupStage({
 
     if (totalRedacted > 0) {
       warnings.push(
-        `Eklenen dosyalarda tespit edilen ${totalRedacted} hassas anahtar/token otomatik maskelendi.`
+        t(`Eklenen dosyalarda tespit edilen ${totalRedacted} hassas anahtar/token otomatik maskelendi.`,
+          `Automatically masked ${totalRedacted} sensitive keys or tokens in the attached files.`)
       );
     }
 
@@ -336,7 +350,7 @@ export function SetupStage({
       if (!title.trim()) setTitle(res.meta.rootName);
       setShowRepoBar(false);
     } catch (err: any) {
-      setError(err?.message || 'Klasör taranamadı.');
+      setError(t(err?.message || 'Klasör taranamadı.', 'Could not scan the folder. Check that the path exists and is readable.'));
     } finally {
       setScanningRepo(false);
     }
@@ -347,7 +361,7 @@ export function SetupStage({
     setPickingFolder(true);
     try {
       const picked = await pickLocalFolder(
-        'CONCEPTUS — İncelenecek & MD Kaydedilecek Proje Klasörünü Seç'
+        t('CONCEPTUS — İncelenecek & MD Kaydedilecek Proje Klasörünü Seç', 'CONCEPTUS — Choose a Project Folder')
       );
       if (picked.folderPath) {
         await scanPath(picked.folderPath);
@@ -355,7 +369,7 @@ export function SetupStage({
     } catch (err: any) {
       setShowRepoBar(true);
       setError(
-        err?.message || 'Klasör penceresi açılamadı; yolu elle yapıştırabilirsin.'
+        t(err?.message || 'Klasör penceresi açılamadı; yolu elle yapıştırabilirsin.', 'Could not open the folder picker. Enter the path manually instead.')
       );
     } finally {
       setPickingFolder(false);
@@ -365,7 +379,7 @@ export function SetupStage({
   const handleClarifyIdea = async () => {
     setError(null);
     if (idea.trim().length < 10) {
-      setError('Önce fikrini en az 1–2 cümleyle yaz, ardından Fikri Netleştir’e bas.');
+      setError(t('Önce fikrini en az 1–2 cümleyle yaz, ardından Fikri Netleştir’e bas.', 'Describe your idea in a sentence or two, then select Clarify.'));
       return;
     }
     setClarifying(true);
@@ -373,7 +387,7 @@ export function SetupStage({
       const res = await clarifyIdea(idea.trim(), domain, lang);
       setClarifyQuestions(res.questions);
     } catch (err: any) {
-      setError(err?.message || 'Netleştirme soruları üretilemedi.');
+      setError(t(err?.message || 'Netleştirme soruları üretilemedi.', 'Could not generate clarification questions. Check your AI tools and try again.'));
     } finally {
       setClarifying(false);
     }
@@ -424,11 +438,11 @@ export function SetupStage({
     e.preventDefault();
     setError(null);
     if (!idea.trim()) {
-      setError('Lütfen tartışılacak fikri, projeyi veya problemi yaz.');
+      setError(t('Lütfen tartışılacak fikri, projeyi veya problemi yaz.', 'Enter the idea, project, or problem you want to discuss.'));
       return;
     }
     if (activeSeatCount === 0) {
-      setError('En az 1 yapay zekâ ajanını aktif etmelisin.');
+      setError(t('Kurulu bir AI aracından en az bir ajanı etkinleştir.', 'Enable at least one agent from an installed AI tool.'));
       return;
     }
 
@@ -457,7 +471,7 @@ export function SetupStage({
         autoPilot: uiMode === 'simple' ? true : autoPilot,
       });
     } catch (err: any) {
-      setError(err?.message || 'Oturum başlatılamadı.');
+      setError(t(err?.message || 'Oturum başlatılamadı.', 'Could not start the session. Check your selected AI tools and try again.'));
     }
   };
 
@@ -491,13 +505,13 @@ export function SetupStage({
               <div>
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#fde3a7]">
                   <Terminal className="w-3.5 h-3.5" />
-                  İlk Kurulum · En Az 1 AI CLI Gerekli
+                  {t('İlk Kurulum · En Az 1 AI CLI Gerekli', 'First-Time Setup · At Least One AI CLI Required')}
                 </span>
                 <h2 className="text-base font-semibold text-white mt-1">
-                  CONCEPTUS kendi mevcut aboneliklerinle (0 ek API ücreti) çalışır.
+                  {t('CONCEPTUS mevcut aboneliklerinle çalışır; ek CONCEPTUS API ücreti yoktur.', 'CONCEPTUS uses your existing subscriptions with no additional CONCEPTUS API fee.')}
                 </h2>
                 <p className="text-xs text-zinc-400 mt-1">
-                  Bilgisayarında henüz kurulu bir yapay zekâ CLI aracı algılanmadı. Aşağıdakilerden en az 1–2 tanesini kurup oturum açtıktan sonra <strong>Tekrar Tara</strong> butonuna bas:
+                  {t('Kurulu bir AI CLI aracı algılanmadı. Aşağıdaki araçlardan birini kur, oturum aç ve Tekrar Tara’yı seç.', 'No AI CLI tools were detected. Install one of the tools below, sign in, then select Scan Again.')}
                 </p>
               </div>
               <button
@@ -507,7 +521,7 @@ export function SetupStage({
                 className="btn-white inline-flex items-center gap-1.5 text-xs px-4 py-2 cursor-pointer disabled:opacity-40"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingProviders ? 'animate-spin' : ''}`} />
-                Tekrar Tara
+                {t('Tekrar Tara', 'Scan Again')}
               </button>
             </div>
 
@@ -533,6 +547,7 @@ export function SetupStage({
                           setCopiedInstall(p.id);
                           setTimeout(() => setCopiedInstall(null), 1500);
                         }}
+                        aria-label={t(`${p.name} kurulum komutunu kopyala`, `Copy ${p.name} install command`)}
                         className="text-zinc-400 hover:text-white shrink-0 cursor-pointer"
                       >
                         {copiedInstall === p.id ? (
@@ -661,7 +676,7 @@ export function SetupStage({
             {/* Empty-State Sample Chips (Disappear once typing) */}
             {!idea.trim() && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-zinc-500 mr-1">Örnek:</span>
+                <span className="text-[11px] text-zinc-500 mr-1">{t('Örnek:', 'Examples:')}</span>
                 {SAMPLE_IDEAS.map((sample) => (
                   <button
                     key={sample.title}
@@ -669,11 +684,11 @@ export function SetupStage({
                     onClick={() => {
                       setTitle(sample.title);
                       setDomain(sample.domain);
-                      setIdea(sample.text);
+                      setIdea(t(sample.text, sample.textEn));
                     }}
                     className="text-[11px] px-2.5 py-1 rounded-full bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
                   >
-                    {sample.label}
+                    {t(sample.label, sample.labelEn)}
                   </button>
                 ))}
               </div>
@@ -694,7 +709,7 @@ export function SetupStage({
                         key={tool.id}
                         type="button"
                         onClick={() => toggleCodingTool(tool.id)}
-                        title={`${tool.label} için özel MD & kural köprüsü (${tool.bridgeNote})`}
+                        title={t(`${tool.label} için özel MD & kural köprüsü (${tool.bridgeNote})`, `Custom Markdown and rule files for ${tool.label}`)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
                           active
                             ? 'bg-[#7c74ff]/20 text-[#e1dfff] border-[#7c74ff]/50'
@@ -752,9 +767,9 @@ export function SetupStage({
                 <div className="inline-flex items-center gap-0.5 rounded-full bg-black/40 border border-white/[0.08] p-0.5">
                   {(
                     [
-                      { id: 'flagship', tr: 'Amiral', en: 'Flagship', hint: 'En güçlü modeller (karmaşık projelerde en yüksek MD kalitesi)' },
-                      { id: 'hybrid', tr: 'Hibrit', en: 'Hybrid', hint: 'Önerilen kalite / hız dengesi' },
-                      { id: 'economy', tr: 'Ekonomik', en: 'Economy', hint: 'Düşük kota kullanımı' },
+                      { id: 'flagship', tr: 'Amiral', en: 'Flagship', hint: t('En güçlü modeller (karmaşık projelerde en yüksek MD kalitesi)', 'Strongest models for complex projects') },
+                      { id: 'hybrid', tr: 'Hibrit', en: 'Hybrid', hint: t('Önerilen kalite / hız dengesi', 'Recommended balance of quality and speed') },
+                      { id: 'economy', tr: 'Ekonomik', en: 'Economy', hint: t('Düşük kota kullanımı', 'Use less of your quota') },
                     ] as const
                   ).map((opt) => {
                     const active = caliber === opt.id;
@@ -809,16 +824,16 @@ export function SetupStage({
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-3.5 h-3.5 text-[#b9b4ff]" />
                     <span className="text-xs font-semibold text-white">
-                      Fikrini Keskinleştir ({answeredClarifyCount}/{clarifyQuestions.length})
+                      {t('Fikrini Keskinleştir', 'Refine Your Idea')} ({answeredClarifyCount}/{clarifyQuestions.length})
                     </span>
                     <span className="text-[11px] text-zinc-400 hidden sm:inline">
-                      — Tıkladığın cevaplar tüm ajanlara net brif olarak gider
+                      {t('— Tıkladığın cevaplar tüm ajanlara net brif olarak gider', '— Your answers become part of the brief for all agents')}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setClarifyQuestions([])}
-                    title="Kapat"
+                    title={t('Kapat', 'Close')}
                     className="p-1 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -862,7 +877,7 @@ export function SetupStage({
                               )
                             )
                           }
-                          placeholder="veya kendin yaz..."
+                          placeholder={t('veya kendin yaz...', 'or type your own answer...')}
                           className="glass-input text-[11px] rounded-full px-3 py-1.5 text-zinc-200 placeholder:text-zinc-600 w-36 focus:w-52 transition-all"
                         />
                       </div>
@@ -878,11 +893,11 @@ export function SetupStage({
                 <FolderGit2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-semibold truncate">{repoMeta.rootName}</span>
                 <span className="text-[11px] font-mono text-zinc-300 shrink-0">
-                  {repoMeta.includedFiles.length} dosya ·{' '}
+                  {repoMeta.includedFiles.length} {t('dosya', 'files')} ·{' '}
                   {(repoMeta.totalChars / 1024).toFixed(1)} KB
                 </span>
                 <span className="text-[10px] text-zinc-400 hidden sm:inline">
-                  (finalde MD’ler buraya kaydedilebilir)
+                  {t('(finalde MD’ler buraya kaydedilebilir)', '(you can save the final blueprint here)')}
                 </span>
                 <button
                   type="button"
@@ -890,7 +905,7 @@ export function SetupStage({
                     setRepoMeta(undefined);
                     setRepoSnapshot('');
                   }}
-                  title="Klasör bağlamını kaldır"
+                  title={t('Klasör bağlamını kaldır', 'Remove linked folder context')}
                   className="p-0.5 rounded-full hover:bg-white/15 text-zinc-300 cursor-pointer shrink-0"
                 >
                   <X className="w-3 h-3" />
@@ -911,7 +926,7 @@ export function SetupStage({
                       if (repoPathInput.trim()) void scanPath(repoPathInput.trim());
                     }
                   }}
-                  placeholder="Proje klasör yolu (örn: C:\Projects\my-app)"
+                  placeholder={t('Proje klasör yolu', 'Project folder path')}
                   className="glass-input flex-1 text-xs font-mono rounded-full px-3.5 py-2 text-zinc-100 placeholder:text-zinc-600"
                 />
                 <button
@@ -927,7 +942,7 @@ export function SetupStage({
                   ) : (
                     <FolderGit2 className="w-3.5 h-3.5" />
                   )}
-                  Bağla
+                  {t('Bağla', 'Link Folder')}
                 </button>
               </div>
             )}
@@ -940,7 +955,7 @@ export function SetupStage({
                   type="button"
                   onClick={handleClarifyIdea}
                   disabled={clarifying || idea.trim().length < 10}
-                  title="Ham fikrindeki eksikleri 3–4 kısa soruyla netleştirir"
+                  title={t('Ham fikrindeki eksikleri 3–4 kısa soruyla netleştirir', 'Clarify your idea with three or four short questions')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition cursor-pointer disabled:opacity-35 ${
                     clarifyQuestions.length > 0
                       ? 'bg-[#7c74ff]/20 text-[#d4d1ff] border-[#7c74ff]/45'
@@ -1054,7 +1069,7 @@ export function SetupStage({
                   <button
                     type="button"
                     onClick={() => setAutoPilot((v) => !v)}
-                    title="Oto-Pilot: Tek tıkla Tur 1 → Delta Tartışma → Master Karar otomatik akar"
+                    title={t('Oto-Pilot: Tek tıkla Tur 1 → Delta Tartışma → Master Karar otomatik akar', 'Autopilot runs the first round, cross-debate, and final decision in one click')}
                     className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium border transition cursor-pointer ${
                       autoPilot
                         ? 'bg-[#7c74ff]/20 text-[#d1ceff] border-[#7c74ff]/45'
@@ -1062,7 +1077,7 @@ export function SetupStage({
                     }`}
                   >
                     <Zap className="w-3.5 h-3.5" />
-                    Oto-Pilot
+                    {t('Oto-Pilot', 'Autopilot')}
                   </button>
                 )}
 
@@ -1090,7 +1105,7 @@ export function SetupStage({
               <div className="pt-3 border-t border-white/[0.07] space-y-3">
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-medium text-zinc-400">
-                    Hedef Platform
+                    {t('Hedef Platform', 'Target Platform')}
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {PLATFORM_CHIPS.map((p) => {
@@ -1106,7 +1121,7 @@ export function SetupStage({
                               : 'bg-white/[0.03] text-zinc-300 border-white/[0.08] hover:bg-white/[0.08]'
                           }`}
                         >
-                          {p.label}
+                          {t(p.label, p.labelEn)}
                         </button>
                       );
                     })}
@@ -1115,7 +1130,7 @@ export function SetupStage({
 
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-medium text-zinc-400">
-                    Bütçe & Çıkış Ölçeği
+                    {t('Bütçe & Çıkış Ölçeği', 'Budget & Launch Scope')}
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {BUDGET_CHIPS.map((b) => {
@@ -1131,7 +1146,7 @@ export function SetupStage({
                               : 'bg-white/[0.03] text-zinc-300 border-white/[0.08] hover:bg-white/[0.08]'
                           }`}
                         >
-                          {b.label}
+                          {t(b.label, b.labelEn)}
                         </button>
                       );
                     })}
@@ -1140,7 +1155,7 @@ export function SetupStage({
 
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-medium text-zinc-400">
-                    Görsel Tasarım Dili (02_UX_SCREENS_AND_DESIGN.md içine kilitlenir)
+                    {t('Görsel Tasarım Dili (02_UX_SCREENS_AND_DESIGN.md içine kilitlenir)', 'Visual Design Language (saved in 02_UX_SCREENS_AND_DESIGN.md)')}
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {DESIGN_PRESETS.map((d) => {
@@ -1157,7 +1172,7 @@ export function SetupStage({
                               : 'bg-white/[0.03] text-zinc-300 border-white/[0.08] hover:bg-white/[0.08]'
                           }`}
                         >
-                          {d.label}
+                          {t(d.label, d.labelEn)}
                         </button>
                       );
                     })}
@@ -1171,25 +1186,25 @@ export function SetupStage({
               <div className="pt-3 border-t border-white/[0.07] grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium text-zinc-400 mb-1.5">
-                    Kısıtlar & Hedefler
+                    {t('Kısıtlar & Hedefler', 'Constraints & Goals')}
                   </label>
                   <textarea
                     value={constraints}
                     onChange={(e) => setConstraints(e.target.value)}
                     rows={3}
-                    placeholder="Örn: Tek kişiyim, 2 haftada çıkmalı, ekstra maliyet sıfır olmalı..."
+                    placeholder={t('Örn: Tek kişiyim, 2 haftada çıkmalı, ekstra maliyet sıfır olmalı...', 'Example: One developer, two weeks, and no additional cost...')}
                     className="glass-input w-full rounded-xl px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-zinc-400 mb-1.5">
-                    Ek Doküman / Notlar
+                    {t('Ek Doküman / Notlar', 'Supporting Documents / Notes')}
                   </label>
                   <textarea
                     value={contextText}
                     onChange={(e) => setContextText(e.target.value)}
                     rows={3}
-                    placeholder="Tüm ajanların ortak göreceği notlar veya yüklenen dosyalar..."
+                    placeholder={t('Tüm ajanların ortak göreceği notlar veya yüklenen dosyalar...', 'Notes or attached files shared with all agents...')}
                     className="glass-input w-full rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 placeholder:text-zinc-600"
                   />
                 </div>
@@ -1198,7 +1213,7 @@ export function SetupStage({
           </div>
 
           {error && (
-            <div className="rounded-2xl bg-[#ff7a6e]/10 border border-[#ff7a6e]/30 px-4 py-3 text-xs text-[#ffb0a8]">
+            <div role="alert" className="rounded-2xl bg-[#ff7a6e]/10 border border-[#ff7a6e]/30 px-4 py-3 text-xs text-[#ffb0a8]">
               {error}
             </div>
           )}
@@ -1248,13 +1263,13 @@ export function SetupStage({
                       <span className="font-mono text-[10px] opacity-80">
                         {isReady
                           ? pool.latencyMs
-                            ? `Açık ${(pool.latencyMs / 1000).toFixed(1)}s`
-                            : 'Açık'
+                            ? `${t('Açık', 'Ready')} ${(pool.latencyMs / 1000).toFixed(1)}s`
+                            : t('Açık', 'Ready')
                           : isLimited
-                            ? pool.resetHint || 'Kota Dolu'
+                            ? (lang === 'tr' && pool.resetHint) || t('Kota Dolu', 'Quota Exhausted')
                             : isAuth
-                              ? 'Oturum Gerekli'
-                              : pool.planLabel || 'Hazır'}
+                              ? t('Oturum Gerekli', 'Sign-in Required')
+                              : pool.planLabel || t('Hazır', 'Ready')}
                       </span>
                     </span>
                   );
@@ -1275,7 +1290,7 @@ export function SetupStage({
                   type="button"
                   onClick={() => void onProbePools()}
                   disabled={probingPools}
-                  title="Kurulu tüm ajan havuzlarına 1 kelimelik canlı kota testi atar (~4 sn)"
+                  title={t('Kurulu tüm ajan havuzlarına 1 kelimelik canlı kota testi atar (~4 sn)', 'Run a one-word quota check for every installed tool (about four seconds)')}
                   className="glass-pill inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full text-zinc-300 hover:text-white cursor-pointer disabled:opacity-50"
                 >
                   {probingPools ? (

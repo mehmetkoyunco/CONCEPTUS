@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as ideLauncher from '../server/ideLauncher.ts';
 import { isSecretFilename, redactSecrets } from '../server/repoContext.ts';
 import { deleteSession, loadSession, saveSession, writeFileAtomic } from '../server/storage.ts';
 import {
@@ -201,4 +202,19 @@ describe('v5.3.1 Hardening — Atomic Storage, Secret Redaction & HTTP API Integ
     const idesRes = await apiFetch(`${baseUrl}/api/system/ides`);
     expect(idesRes.status).toBe(200);
   }, 30_000);
+
+  it('distinguishes an IDE detection failure from a successful empty scan', async () => {
+    const scanner = vi.spyOn(ideLauncher, 'detectInstalledIdes')
+      .mockRejectedValueOnce(new Error('Could not scan'))
+      .mockResolvedValueOnce([]);
+    try {
+      expect((await apiFetch(`${baseUrl}/api/system/ides`)).status).toBe(500);
+      const retry = await apiFetch(`${baseUrl}/api/system/ides?refresh=1`);
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ ides: [] });
+      expect(scanner).toHaveBeenLastCalledWith(true);
+    } finally {
+      scanner.mockRestore();
+    }
+  });
 });
