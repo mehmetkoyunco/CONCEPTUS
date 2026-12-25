@@ -1,9 +1,8 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -44,11 +43,15 @@ import {
   type UiMode,
 } from '../types.ts';
 import { extractRoundHighlights } from '../utils/blueprintOverview.ts';
-import { BlueprintStage } from './BlueprintStage.tsx';
 import { MarkdownView } from './MarkdownView.tsx';
+import { useI18n } from '../i18n.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 import { SeatEditorList } from './SeatEditorList.tsx';
 import { SynthesisCard } from './SynthesisCard.tsx';
 import type { StageTab } from './TopBar.tsx';
+import { ViewLoading } from './ViewLoading.tsx';
+
+const BlueprintStage = lazy(() => import('./BlueprintStage.tsx').then(({ BlueprintStage }) => ({ default: BlueprintStage })));
 
 interface DebateStageProps {
   session: DebateSession;
@@ -135,7 +138,8 @@ const ResponseCard = memo(function ResponseCard({
   response: SeatResponse;
   compact?: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  const { t } = useI18n();
+  const copy = useCopyFeedback();
   const [expanded, setExpanded] = useState(false);
   const meta = PROVIDER_META[response.provider];
   const roleLabel = getRoleDisplayLabel(response.role, response.customRoleTitle);
@@ -145,12 +149,6 @@ const ResponseCard = memo(function ResponseCard({
   useEffect(() => {
     if (!compact) setExpanded(false);
   }, [compact]);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(response.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
 
   return (
     <div
@@ -209,15 +207,11 @@ const ResponseCard = memo(function ResponseCard({
 
           {response.content && (
             <button
-              onClick={handleCopy}
-              title="Kopyala"
+              onClick={() => void copy(response.content)}
+              aria-label={t('Yanıtı kopyala', 'Copy response')}
               className="p-1 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white transition cursor-pointer"
             >
-              {copied ? (
-                <Check className="w-3.5 h-3.5 text-[#4cc58a]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
+              <Copy className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -451,23 +445,25 @@ export function DebateStage({
 
   if (activeStage === 'blueprint') {
     return (
-      <BlueprintStage
-        session={session}
-        providers={providers}
-        detectedIdes={detectedIdes}
-        cooldowns={cooldowns}
-        fallbackPolicy={fallbackPolicy}
-        uiMode={uiMode}
-        activeRun={activeRun}
-        onGeneratePack={onGenerateBlueprint}
-        onRegenerateFile={onRegenerateBlueprintFile}
-        onRetryFailedFiles={onRetryFailedBlueprint}
-        onRunLint={onRunLint}
-        onRunAudit={onRunAudit}
-        onFixAuditIssues={onFixAuditIssues}
-        onFileContentUpdated={onBlueprintFileUpdated}
-        onAbort={onAbort}
-      />
+      <Suspense fallback={<ViewLoading />}>
+        <BlueprintStage
+          session={session}
+          providers={providers}
+          detectedIdes={detectedIdes}
+          cooldowns={cooldowns}
+          fallbackPolicy={fallbackPolicy}
+          uiMode={uiMode}
+          activeRun={activeRun}
+          onGeneratePack={onGenerateBlueprint}
+          onRegenerateFile={onRegenerateBlueprintFile}
+          onRetryFailedFiles={onRetryFailedBlueprint}
+          onRunLint={onRunLint}
+          onRunAudit={onRunAudit}
+          onFixAuditIssues={onFixAuditIssues}
+          onFileContentUpdated={onBlueprintFileUpdated}
+          onAbort={onAbort}
+        />
+      </Suspense>
     );
   }
 

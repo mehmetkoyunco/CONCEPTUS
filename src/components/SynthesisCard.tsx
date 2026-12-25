@@ -1,8 +1,6 @@
-import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  Check,
   CheckCircle2,
   Copy,
   Download,
@@ -21,6 +19,7 @@ import {
   type SynthesisResult,
 } from '../types.ts';
 import { MarkdownView } from './MarkdownView.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 
 interface SynthesisCardProps {
   sessionId: string;
@@ -40,14 +39,8 @@ export function SynthesisCard({
   onGoToBlueprint,
 }: SynthesisCardProps) {
   const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
+  const copy = useCopyFeedback();
   const meta = PROVIDER_META[synthesis.provider];
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(synthesis.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
 
   const gates = synthesis.decisionGates || [];
   const highlights = synthesis.evolutionHighlights || [];
@@ -284,21 +277,12 @@ export function SynthesisCard({
             )}
 
             <button
-              onClick={handleCopy}
+              onClick={() => void copy(synthesis.content)}
               disabled={!synthesis.content}
               className="glass-pill inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full text-zinc-200 hover:text-white cursor-pointer disabled:opacity-40"
             >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[#4cc58a]" />
-                  Kopyalandı
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  Kopyala
-                </>
-              )}
+              <Copy className="w-3.5 h-3.5" />
+              {t('Kopyala', 'Copy')}
             </button>
 
             <a

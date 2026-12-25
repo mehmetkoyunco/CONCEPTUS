@@ -6,16 +6,18 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useI18n } from '../i18n.tsx';
 import type { DebateSession, SessionSummary } from '../types.ts';
 
 interface LeftRailProps {
   sessions: SessionSummary[];
+  listStatus: 'loading' | 'ready' | 'error';
+  onRetry: () => void;
   activeSession: DebateSession | null;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
-  onDeleteSession: (id: string) => void;
+  onDeleteSession: (id: string) => Promise<void>;
   onCollapse: () => void;
 }
 
@@ -33,6 +35,8 @@ function formatRelativeTime(timestamp: number, lang: 'tr' | 'en'): string {
 
 export function LeftRail({
   sessions,
+  listStatus,
+  onRetry,
   activeSession,
   onSelectSession,
   onNewSession,
@@ -42,15 +46,40 @@ export function LeftRail({
   const { lang, t } = useI18n();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [completedOnly, setCompletedOnly] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement | null>(null);
+  const filterRef = useRef<HTMLButtonElement>(null);
 
-  const filtered = query.trim()
-    ? sessions.filter((s) =>
-        s.title.toLowerCase().includes(query.trim().toLowerCase())
-      )
-    : sessions;
+  const term = query.trim().toLocaleLowerCase(lang);
+  const filtered = sessions.filter((session) =>
+    (!completedOnly || session.hasSynthesis) && session.title.toLocaleLowerCase(lang).includes(term)
+  );
+
+  const closeConfirmation = () => {
+    setConfirmingId(null);
+    setDeleteFailed(false);
+    deleteTrigger.current?.focus();
+  };
+
+  const confirmDeletion = async (id: string) => {
+    setDeleting(true);
+    setDeleteFailed(false);
+    try {
+      await onDeleteSession(id);
+      setConfirmingId(null);
+      filterRef.current?.focus();
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <aside className="w-[244px] shrink-0 h-screen flex flex-col px-2.5 py-3 select-none border-r border-white/[0.06] bg-[#07080b]/85 backdrop-blur-2xl">
+    <aside className="w-[min(18rem,90vw)] shrink-0 h-dvh flex flex-col px-2.5 py-3 select-none border-r border-white/[0.06] bg-[#07080b]/85 backdrop-blur-2xl lg:w-[244px]">
       {/* Top Brand + Controls Row (draggable in Desktop frameless mode) */}
       <div className="desktop-drag flex items-center justify-between px-1.5 pb-3">
         <button
@@ -84,7 +113,8 @@ export function LeftRail({
           </button>
           <button
             onClick={onCollapse}
-            title={t('Sol paneli gizle', 'Hide sidebar')}
+            data-initial-focus
+            aria-label={t('Oturumlar panelini kapat', 'Close sessions panel')}
             className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition cursor-pointer"
           >
             <PanelLeftClose className="w-3.5 h-3.5" />
@@ -109,6 +139,7 @@ export function LeftRail({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
+            aria-label={t('Oturumlarda ara', 'Search sessions')}
             placeholder={t('Oturum ara...', 'Search sessions...')}
             className="glass-input w-full text-xs rounded-xl px-2.5 py-1.5 text-zinc-200 placeholder:text-zinc-600"
           />
@@ -129,36 +160,65 @@ export function LeftRail({
         </button>
       </div>
 
+      <div role="group" aria-label={t('Oturum filtresi', 'Session filter')} className="mb-2 flex gap-1 px-2">
+        {[false, true].map((completed) => (
+          <button
+            type="button"
+            key={String(completed)}
+            ref={completed ? undefined : filterRef}
+            aria-pressed={completedOnly === completed}
+            onClick={() => setCompletedOnly(completed)}
+            className={`rounded-lg px-2 py-1 text-[11px] ${completedOnly === completed ? 'bg-white/10 text-white' : 'text-zinc-400 hover:bg-white/5'}`}
+          >
+            {completed ? t('Tamamlananlar', 'Completed') : t('Tümü', 'All')}
+          </button>
+        ))}
+      </div>
+
       <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
-        {filtered.length === 0 ? (
+        {listStatus === 'error' && (
+          <div className="mx-1 my-1 rounded-lg border border-amber-400/25 bg-amber-400/10 p-2.5 text-xs text-amber-200">
+            <p role="alert">{t('Oturumlar yüklenemedi.', 'Could not load sessions.')}</p>
+            <button type="button" onClick={onRetry} className="mt-1.5 rounded-md bg-white/10 px-2 py-1 hover:bg-white/15">
+              {t('Tekrar Dene', 'Retry')}
+            </button>
+          </div>
+        )}
+        {listStatus === 'loading' && filtered.length === 0 && (
+          <p role="status" className="px-2.5 py-6 text-xs text-zinc-400">{t('Oturumlar yükleniyor…', 'Loading sessions…')}</p>
+        )}
+        {listStatus === 'ready' && filtered.length === 0 && (
           <div className="px-2.5 py-6 text-[11px] text-zinc-600">
-            {query.trim()
+            {term || completedOnly
               ? t('Eşleşen oturum yok.', 'No matching sessions.')
               : t('Henüz oturum yok.', 'No sessions yet.')}
           </div>
-        ) : (
-          filtered.map((s) => {
+        )}
+        {filtered.map((s) => {
             const isActive = s.id === activeSession?.id;
             return (
               <div
                 key={s.id}
-                onClick={() => onSelectSession(s.id)}
-                className={`group relative flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer transition ${
+                className={`rounded-xl border transition ${
                   isActive
-                    ? 'bg-white/[0.09] text-white border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent'
+                    ? 'bg-white/[0.09] text-white border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border-transparent'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12px] font-medium truncate leading-snug">
-                    {s.title}
-                  </p>
+                <div className="flex items-center gap-1 pr-1.5">
+                  <button
+                    type="button"
+                    aria-current={isActive ? 'true' : undefined}
+                    onClick={() => onSelectSession(s.id)}
+                    className="min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left"
+                  >
+                  <span className="block text-[12px] font-medium truncate leading-snug">{s.title}</span>
                   {(s.hasSynthesis || s.blueprintFileCount > 0) && (
-                    <div className="flex items-center gap-2 mt-0.5 text-[10px]">
+                    <span className="flex items-center gap-2 mt-0.5 text-[10px]">
                       {s.hasSynthesis && (
                         <span className="inline-flex items-center gap-0.5 text-[#3fd0c9]/90">
                           <Sparkles className="w-2.5 h-2.5" />
-                          Master
+                          {t('Karar', 'Decision')}
                         </span>
                       )}
                       {s.blueprintFileCount > 0 && (
@@ -167,27 +227,47 @@ export function LeftRail({
                           {s.blueprintFileCount} MD
                         </span>
                       )}
-                    </div>
+                    </span>
                   )}
+                  </button>
+                  <span className="shrink-0 text-[10px] font-mono text-zinc-500">{formatRelativeTime(s.updatedAt, lang)}</span>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    aria-expanded={confirmingId === s.id}
+                    onClick={(event) => {
+                      deleteTrigger.current = event.currentTarget;
+                      setConfirmingId(s.id);
+                      setDeleteFailed(false);
+                    }}
+                    aria-label={t(`${s.title} oturumunu sil`, `Delete session: ${s.title}`)}
+                    className="shrink-0 rounded-md p-1.5 text-zinc-400 hover:bg-red-500/20 hover:text-[#ff7a6e] disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
                 </div>
-
-                <span className="text-[10px] font-mono text-zinc-600 group-hover:hidden shrink-0">
-                  {formatRelativeTime(s.updatedAt, lang)}
-                </span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteSession(s.id);
-                  }}
-                  title={t('Oturumu sil', 'Delete session')}
-                  className="hidden group-hover:flex p-1 rounded-md hover:bg-red-500/20 text-zinc-500 hover:text-[#ff7a6e] shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
+                {confirmingId === s.id && (
+                  <div className="border-t border-white/10 px-2.5 py-2 text-[11px]" onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !deleting) {
+                      event.preventDefault();
+                      closeConfirmation();
+                    }
+                  }}>
+                    <p className="text-zinc-200">{t('Bu oturum kalıcı olarak silinsin mi?', 'Permanently delete this session?')}</p>
+                    {deleteFailed && <p role="alert" className="mt-1 text-rose-300">{t('Oturum silinemedi. Tekrar dene.', 'Could not delete the session. Try again.')}</p>}
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      <button type="button" autoFocus disabled={deleting} onClick={closeConfirmation} className="rounded-md bg-white/10 px-2 py-1">
+                        {t('Vazgeç', 'Cancel')}
+                      </button>
+                      <button type="button" disabled={deleting} onClick={() => void confirmDeletion(s.id)} className="rounded-md bg-rose-400/15 px-2 py-1 text-rose-200">
+                        {deleting ? t('Siliniyor…', 'Deleting…') : t('Oturumu Sil', 'Delete Session')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
-          })
-        )}
+          })}
       </div>
     </aside>
   );

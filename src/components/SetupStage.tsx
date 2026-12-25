@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { analyzeIdeaClient, clarifyIdea, pickLocalFolder, scanRepoFolder } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 import {
   CODING_TOOL_OPTIONS,
   DOMAIN_OPTIONS,
@@ -64,6 +65,8 @@ interface SetupStageProps {
   onSeatsChange: (seats: SeatConfig[]) => void;
   onApplySimplePreset: (preset: SimplePresetId) => void;
   activePreset: SimplePresetId;
+  onOpenShowcase: () => void;
+  paused: boolean;
   onStartDebate: (payload: {
     title: string;
     idea: string;
@@ -169,6 +172,8 @@ export function SetupStage({
   onSeatsChange,
   onApplySimplePreset,
   activePreset,
+  onOpenShowcase,
+  paused,
   onStartDebate,
   submitting,
 }: SetupStageProps) {
@@ -196,7 +201,7 @@ export function SetupStage({
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [selectedBudget, setSelectedBudget] = useState<string | null>(null);
   const [selectedDesign, setSelectedDesign] = useState<string | null>(null);
-  const [copiedInstall, setCopiedInstall] = useState<string | null>(null);
+  const copy = useCopyFeedback();
   const [showRepoBar, setShowRepoBar] = useState(false);
   const [repoPathInput, setRepoPathInput] = useState('');
   const [scanningRepo, setScanningRepo] = useState(false);
@@ -225,6 +230,7 @@ export function SetupStage({
 
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const activeSeatCount = getUsableSeats(seats, providers).length;
 
@@ -259,6 +265,7 @@ export function SetupStage({
   };
 
   useEffect(() => {
+    if (paused) return;
     const trimmed = idea.trim();
     if (trimmed.length < 12) {
       setComplexity(null);
@@ -283,7 +290,7 @@ export function SetupStage({
         });
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [idea, constraints, contextText, domain, caliber, activeSeatCount]);
+  }, [idea, constraints, contextText, domain, caliber, activeSeatCount, paused]);
   const answeredClarifyCount = clarifyQuestions.filter(
     (q) => q.selectedOptionId || q.customAnswer?.trim()
   ).length;
@@ -433,9 +440,24 @@ export function SetupStage({
 
   const designLockCount = [selectedPlatform, selectedBudget, selectedDesign].filter(Boolean).length;
   const zeroCliInstalled = !loadingProviders && providers.length > 0 && providers.every((p) => !p.installed);
+  const canSubmit = Boolean(idea.trim()) && activeSeatCount > 0 && !submitting && !paused;
+
+  useEffect(() => {
+    if (!canSubmit) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey ||
+          event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) ||
+          document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      formRef.current?.requestSubmit();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canSubmit]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || paused) return;
     setError(null);
     if (!idea.trim()) {
       setError(t('Lütfen tartışılacak fikri, projeyi veya problemi yaz.', 'Enter the idea, project, or problem you want to discuss.'));
@@ -498,6 +520,18 @@ export function SetupStage({
           </div>
         </div>
 
+        <div className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl border-[#958fff]/35 bg-gradient-to-br from-[#7c74ff]/15 to-[#3fd0c9]/5 p-4 sm:px-5">
+          <div>
+            <h2 className="text-sm font-semibold">{t('Fikirden üretim planına, tek örnekte', 'See an idea become a production blueprint')}</h2>
+            <p className="mt-1 text-xs text-zinc-400">{t('AI aracı kurmadan tartışmayı izle, kararı incele ve Markdown paketini indir.', 'Replay the debate, explore the decision, and download the Markdown pack. No AI tools required.')}</p>
+          </div>
+          <button type="button" disabled={submitting} onClick={onOpenShowcase} className="btn-white inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold disabled:opacity-50">
+            <Sparkles className="size-4" aria-hidden="true" />
+            {t('Örnek Oturumu Dene', 'Try a Sample Session')}
+            <ArrowRight className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
         {/* 0-CLI First-Time User Onboarding Guide (only shown if zero AI CLIs detected) */}
         {zeroCliInstalled && (
           <div className="glass-panel rounded-3xl p-5 sm:p-6 border-[#f0b44c]/40 bg-gradient-to-br from-[#f0b44c]/[0.08] via-transparent to-[#7c74ff]/[0.06] space-y-4">
@@ -542,19 +576,11 @@ export function SetupStage({
                       </code>
                       <button
                         type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(p.installHint!);
-                          setCopiedInstall(p.id);
-                          setTimeout(() => setCopiedInstall(null), 1500);
-                        }}
+                        onClick={() => void copy(p.installHint!)}
                         aria-label={t(`${p.name} kurulum komutunu kopyala`, `Copy ${p.name} install command`)}
                         className="text-zinc-400 hover:text-white shrink-0 cursor-pointer"
                       >
-                        {copiedInstall === p.id ? (
-                          <Check className="w-3.5 h-3.5 text-[#4cc58a]" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
+                        <Copy className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}
@@ -564,7 +590,7 @@ export function SetupStage({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
           {/* Calm 2-Way Project Scope Selector: New App vs Existing Codebase Evolution */}
           <div className="flex items-center justify-between flex-wrap gap-2.5">
             <div className="inline-flex items-center p-1 rounded-full bg-white/[0.035] border border-white/[0.08]">
@@ -921,7 +947,7 @@ export function SetupStage({
                   value={repoPathInput}
                   onChange={(e) => setRepoPathInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
                       e.preventDefault();
                       if (repoPathInput.trim()) void scanPath(repoPathInput.trim());
                     }
@@ -1089,6 +1115,7 @@ export function SetupStage({
                 </details>
                 <button
                   type="submit"
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
                   disabled={submitting || activeSeatCount === 0}
                   className="btn-white inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm cursor-pointer disabled:opacity-40"
                 >

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   ChevronRight,
   Copy,
   FileCode2,
@@ -11,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useI18n } from '../i18n.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 import {
   getQuotaPoolKey,
   PROVIDER_META,
@@ -57,7 +57,7 @@ export function RightToolsBox({
 }: RightToolsBoxProps) {
   const { t } = useI18n();
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const copy = useCopyFeedback();
   const [resettingQuota, setResettingQuota] = useState(false);
 
   const currentSeats = activeSession ? activeSession.seats : draftSeats;
@@ -81,12 +81,6 @@ export function RightToolsBox({
     customProviderInfo?.models[0]?.id ||
     'auto';
 
-  const copyCommand = (cmd: string) => {
-    navigator.clipboard.writeText(cmd);
-    setCopiedCmd(cmd);
-    setTimeout(() => setCopiedCmd(null), 1600);
-  };
-
   const handleModeClick = (mode: FallbackMode) => {
     if (mode === 'custom' && (!fallbackPolicy.customProvider || !fallbackPolicy.customModel)) {
       const defProv =
@@ -103,7 +97,7 @@ export function RightToolsBox({
   };
 
   return (
-    <aside className="w-[244px] shrink-0 pt-3 pr-3 pb-3 hidden lg:flex flex-col gap-3 select-none overflow-y-auto">
+    <aside className="flex min-h-0 w-full shrink flex-col gap-3 overflow-y-auto p-3 select-none lg:w-[244px] lg:shrink-0 lg:pl-0">
       {/* 1. Connected CLI Tools Card */}
       <div className="glass-panel rounded-2xl overflow-hidden shrink-0">
         <div className="px-3.5 py-2.5 flex items-center justify-between border-b border-white/[0.06]">
@@ -201,14 +195,11 @@ export function RightToolsBox({
                         </code>
                         <button
                           type="button"
-                          onClick={() => copyCommand(p.installHint!)}
+                          onClick={() => void copy(p.installHint!)}
+                          aria-label={t(`${p.name} kurulum komutunu kopyala`, `Copy ${p.name} install command`)}
                           className="text-zinc-400 hover:text-white shrink-0 cursor-pointer"
                         >
-                          {copiedCmd === p.installHint ? (
-                            <Check className="w-3 h-3 text-[#4cc58a]" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
+                          <Copy className="w-3 h-3" />
                         </button>
                       </div>
                     )}

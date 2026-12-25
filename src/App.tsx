@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { X } from 'lucide-react';
 import {
   abortRun,
   checkForAppUpdates,
@@ -8,6 +9,7 @@ import {
   fetchProvidersState,
   fetchSession,
   fetchSessions,
+  getExportUrl,
   probeProviderPoolsClient,
   removeSession,
   resetQuotaCooldowns,
@@ -28,15 +30,18 @@ import {
   updateFallbackPolicy,
   updateSessionSeats,
 } from './api.ts';
-import { DebateStage } from './components/DebateStage.tsx';
+import { CommandPalette } from './components/CommandPalette.tsx';
 import { LeftRail } from './components/LeftRail.tsx';
+import { OverlayDialog } from './components/OverlayDialog.tsx';
 import { RightToolsBox } from './components/RightToolsBox.tsx';
 import { SetupStage } from './components/SetupStage.tsx';
+import { ToastHost, ToastProvider } from './components/ToastHost.tsx';
 import { TopBar, type StageTab } from './components/TopBar.tsx';
-import { UpdateModal } from './components/UpdateModal.tsx';
+import { ViewLoading } from './components/ViewLoading.tsx';
 import { useI18n } from './i18n.tsx';
 import {
   getQuotaPoolKey,
+  type AutopilotStage,
   type BlueprintDepth,
   type BlueprintFileSpec,
   type CaliberPreference,
@@ -56,11 +61,27 @@ import {
   type SeatConfig,
   type SessionSummary,
   type SimplePresetId,
+  type StreamConnectionStatus,
   type StreamEvent,
   type UiMode,
   type UpdateCheckResult,
 } from './types.ts';
 import { buildSeatsForPreset, reconcilePresetSeats } from './utils/seatPresets.ts';
+import { createSessionSelection, getRestorableSessionId, LAST_SESSION_KEY } from './utils/sessionSelection.ts';
+
+const DebateStage = lazy(() => import('./components/DebateStage.tsx').then(({ DebateStage }) => ({ default: DebateStage })));
+const UpdateModal = lazy(() => import('./components/UpdateModal.tsx').then(({ UpdateModal }) => ({ default: UpdateModal })));
+const ShowcaseStage = lazy(() => import('./components/ShowcaseStage.tsx').then(({ ShowcaseStage }) => ({ default: ShowcaseStage })));
+
+function subscribeToWideLayout(onChange: () => void) {
+  const media = window.matchMedia('(min-width: 64rem)');
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+function isWideLayout() {
+  return window.matchMedia('(min-width: 64rem)').matches;
+}
 
 function pickDefaultJudge(
   providers: ProviderInfo[],
@@ -85,7 +106,11 @@ function pickDefaultJudge(
 }
 
 export default function App() {
-  const { lang, t } = useI18n();
+  return <ToastProvider><Workspace /></ToastProvider>;
+}
+
+function Workspace() {
+  const { lang, setLang, t } = useI18n();
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [poolHealth, setPoolHealth] = useState<ProviderPoolHealth[]>([]);
   const [probingPools, setProbingPools] = useState(false);
@@ -100,10 +125,17 @@ export default function App() {
   const [loadingIdes, setLoadingIdes] = useState(true);
   const [ideLoadFailed, setIdeLoadFailed] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [sessionsStatus, setSessionsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const sessionsRequest = useRef(0);
   const [activeSession, setActiveSession] = useState<DebateSession | null>(null);
+  const activeSessionId = useRef<string | null>(null);
+  const [sessionSelection] = useState(createSessionSelection);
+  const restoreAttempted = useRef(false);
   const [activeStage, setActiveStage] = useState<StageTab>('debate');
   const [activeRun, setActiveRun] = useState(false);
-  const [autopilotStage, setAutopilotStage] = useState('');
+  const [autopilotStage, setAutopilotStage] = useState<AutopilotStage | null>(null);
+  const [streamStatus, setStreamStatus] = useState<StreamConnectionStatus>('reconnecting');
   const [extractingGates, setExtractingGates] = useState(false);
   const [draftSeats, setDraftSeats] = useState<SeatConfig[]>([]);
   const [activePreset, setActivePreset] = useState<SimplePresetId>('balanced');
@@ -118,13 +150,32 @@ export default function App() {
     const saved = localStorage.getItem('conceptus_right_open');
     return saved === '1';
   });
+  const wideLayout = useSyncExternalStore(subscribeToWideLayout, isWideLayout);
+  const [drawer, setDrawer] = useState<'sessions' | 'tools' | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState<boolean | null>(null);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const autoCheckStarted = useRef(false);
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(() => {
     const saved = localStorage.getItem('conceptus_auto_update');
     return saved !== '0';
   });
+
+  const closeUpdateModal = () => setUpdateModalOpen(false);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || updateModalOpen) return;
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [updateModalOpen]);
 
   const handleCheckUpdates = useCallback(async (force = false) => {
     setCheckingUpdate(true);
@@ -139,14 +190,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!autoCheckUpdates) return;
+    if (!autoCheckUpdates || showcaseOpen || autoCheckStarted.current) return;
     const timer = window.setTimeout(() => {
+      autoCheckStarted.current = true;
       void handleCheckUpdates(false);
     }, 2400);
     return () => window.clearTimeout(timer);
-  }, [autoCheckUpdates, handleCheckUpdates]);
+  }, [autoCheckUpdates, handleCheckUpdates, showcaseOpen]);
 
   const handleToggleAutoCheck = (next: boolean) => {
+    autoCheckStarted.current = false;
     setAutoCheckUpdates(next);
     localStorage.setItem('conceptus_auto_update', next ? '1' : '0');
   };
@@ -163,16 +216,6 @@ export default function App() {
       setDraftSeats(buildSeatsForPreset(providers, preset));
     }
   };
-
-  const deltaBufferRef = useRef<{
-    seats: Map<string, { roundNumber: number; seatId: string; text: string }>;
-    synthesis: string;
-    blueprintFiles: Map<string, string>;
-  }>({
-    seats: new Map(),
-    synthesis: '',
-    blueprintFiles: new Map(),
-  });
 
   const loadProviders = useCallback(async (refresh = false) => {
     setLoadingProviders(true);
@@ -255,11 +298,16 @@ export default function App() {
   };
 
   const loadSessionsList = useCallback(async () => {
+    const request = ++sessionsRequest.current;
+    setSessionsStatus((status) => status === 'error' ? 'loading' : status);
     try {
       const list = await fetchSessions();
+      if (request !== sessionsRequest.current) return;
       setSessions(list);
+      setSessionsLoaded(true);
+      setSessionsStatus('ready');
     } catch {
-      // ignore
+      if (request === sessionsRequest.current) setSessionsStatus('error');
     }
   }, []);
 
@@ -272,9 +320,14 @@ export default function App() {
   useEffect(() => {
     if (!activeSession?.id) return;
     const sessionId = activeSession.id;
+    let phase: AutopilotStage | null = null;
+    const buf = {
+      seats: new Map<string, { roundNumber: number; seatId: string; text: string }>(),
+      synthesis: '',
+      blueprintFiles: new Map<string, string>(),
+    };
 
     const flushTimer = window.setInterval(() => {
-      const buf = deltaBufferRef.current;
       if (
         buf.seats.size === 0 &&
         buf.synthesis === '' &&
@@ -344,7 +397,7 @@ export default function App() {
     }, 65);
 
     const unsubscribe = subscribeSessionStream(sessionId, (event: StreamEvent) => {
-      const buf = deltaBufferRef.current;
+      if (activeSessionId.current !== sessionId) return;
 
       if (event.type === 'seat_delta') {
         const key = `${event.roundNumber}:${event.seatId}`;
@@ -373,8 +426,9 @@ export default function App() {
       }
 
       if (event.type === 'autopilot_stage') {
-        setAutopilotStage(event.stage);
-        if (!event.stage) setActiveRun(false);
+        phase = event.stage;
+        setAutopilotStage(phase);
+        setActiveRun(event.activeRun);
         return;
       }
 
@@ -384,6 +438,8 @@ export default function App() {
         buf.blueprintFiles.clear();
         setActiveSession(event.session);
         setActiveRun(event.activeRun);
+        phase = event.autopilotStage;
+        setAutopilotStage(phase);
         return;
       }
 
@@ -461,11 +517,7 @@ export default function App() {
             ),
           };
         });
-        // Only clear activeRun if not in the middle of Auto-Pilot
-        setAutopilotStage((stage) => {
-          if (!stage) setActiveRun(false);
-          return stage;
-        });
+        if (!phase) setActiveRun(false);
         void loadSessionsList();
         return;
       }
@@ -484,8 +536,7 @@ export default function App() {
 
       if (event.type === 'synthesis_completed') {
         buf.synthesis = '';
-        setActiveRun(false);
-        setAutopilotStage('');
+        if (!phase) setActiveRun(false);
         setActiveSession((prev) =>
           prev && prev.id === sessionId
             ? { ...prev, synthesis: event.synthesis }
@@ -596,8 +647,11 @@ export default function App() {
 
       if (event.type === 'run_aborted') {
         setActiveRun(false);
-        setAutopilotStage('');
+        phase = null;
+        setAutopilotStage(null);
       }
+    }, (status) => {
+      if (activeSessionId.current === sessionId) setStreamStatus(status);
     });
 
     return () => {
@@ -606,23 +660,60 @@ export default function App() {
     };
   }, [activeSession?.id, loadSessionsList]);
 
-  const handleSelectSession = async (id: string) => {
-    const data = await fetchSession(id);
-    setActiveSession(data.session);
-    setActiveRun(data.activeRun);
-    setAutopilotStage('');
-    if (data.session.blueprint?.files.length) setActiveStage('blueprint');
-    else if (data.session.synthesis?.content) setActiveStage('synthesis');
-    else setActiveStage('debate');
-  };
+  const activateSession = useCallback((
+    session: DebateSession | null,
+    stage: StageTab,
+    busy = false,
+    phase: AutopilotStage | null = null,
+  ) => {
+    activeSessionId.current = session?.id ?? null;
+    setActiveSession(session);
+    setActiveStage(stage);
+    setActiveRun(busy);
+    setAutopilotStage(phase);
+    setStreamStatus('reconnecting');
+    try {
+      if (session) sessionStorage.setItem(LAST_SESSION_KEY, session.id);
+      else sessionStorage.removeItem(LAST_SESSION_KEY);
+    } catch {
+      // Storage can be disabled by the browser.
+    }
+  }, []);
+
+  const handleSelectSession = useCallback(async (id: string) => {
+    const isCurrent = sessionSelection.begin(id);
+    if (activeSessionId.current === id) return;
+    try {
+      const { session, activeRun, autopilotStage } = await fetchSession(id);
+      if (!isCurrent()) return;
+      const stage = autopilotStage === 'round_one' || autopilotStage === 'round_two' ? 'debate'
+        : autopilotStage === 'synthesis' ? 'synthesis'
+        : autopilotStage === 'blueprint_contract' || session.blueprint?.files.length ? 'blueprint'
+        : session.synthesis?.content ? 'synthesis' : 'debate';
+      activateSession(session, stage, activeRun, autopilotStage);
+    } catch {
+      if (isCurrent()) void loadSessionsList();
+    }
+  }, [activateSession, loadSessionsList, sessionSelection]);
+
+  useEffect(() => {
+    if (!sessionsLoaded || restoreAttempted.current) return;
+    restoreAttempted.current = true;
+    if (showcaseOpen || sessionSelection.hasSelectionIntent()) return;
+    try {
+      const savedId = sessionStorage.getItem(LAST_SESSION_KEY);
+      const id = getRestorableSessionId(sessions, savedId);
+      if (id) void handleSelectSession(id);
+      else if (savedId) sessionStorage.removeItem(LAST_SESSION_KEY);
+    } catch {
+      // Storage can be disabled by the browser.
+    }
+  }, [handleSelectSession, sessions, sessionsLoaded, sessionSelection, showcaseOpen]);
 
   const handleDeleteSession = async (id: string) => {
     await removeSession(id);
-    if (activeSession?.id === id) {
-      setActiveSession(null);
-      setActiveRun(false);
-      setAutopilotStage('');
-    }
+    sessionSelection.cancelTarget(id);
+    if (activeSessionId.current === id) activateSession(null, 'debate');
     await loadSessionsList();
   };
 
@@ -644,6 +735,8 @@ export default function App() {
     autoPilot: boolean;
     limitProviders?: boolean;
   }) => {
+    const isCurrent = sessionSelection.begin();
+    let createdId: string | undefined;
     setSubmitting(true);
     try {
       const created = await createSession({
@@ -660,20 +753,18 @@ export default function App() {
         repoMeta: payload.repoMeta,
         seats: payload.seats,
       });
-      setActiveSession(created);
-      setActiveStage('debate');
-      setActiveRun(true);
+      createdId = created.id;
+      if (isCurrent()) activateSession(created, 'debate', true);
 
       if (payload.autoPilot) {
         const judge = pickDefaultJudge(providers.filter(p => !created.allowedProviders || created.allowedProviders.includes(p.id)), payload.seats);
-        setAutopilotStage(t('Oto-Pilot başlatılıyor...', 'Starting Autopilot...'));
         await triggerAutoPilot(created.id, { seats: payload.seats, judge });
       } else {
         await triggerRound(created.id, undefined, payload.seats);
       }
       await loadSessionsList();
     } catch (err) {
-      setActiveRun(false);
+      if (createdId && activeSessionId.current === createdId) setActiveRun(false);
       throw err;
     } finally {
       setSubmitting(false);
@@ -841,8 +932,10 @@ export default function App() {
   const handleAbort = async () => {
     if (!activeSession) return;
     await abortRun(activeSession.id);
-    setActiveRun(false);
-    setAutopilotStage('');
+    if (activeSessionId.current === activeSession.id) {
+      setActiveRun(false);
+      setAutopilotStage(null);
+    }
   };
 
   const handleActiveSeatsChange = (seats: SeatConfig[]) => {
@@ -878,9 +971,9 @@ export default function App() {
     extraConstraint?: string;
   }) => {
     if (!activeSession) return;
+    const isCurrent = sessionSelection.begin();
     const forked = await triggerForkSession(activeSession.id, options);
-    setActiveSession(forked);
-    setActiveStage('debate');
+    if (isCurrent()) activateSession(forked, 'debate');
     await loadSessionsList();
   };
 
@@ -895,42 +988,86 @@ export default function App() {
   };
 
   const installedCount = providers.filter((p) => p.installed).length;
+  const phaseLabel = autopilotStage ? {
+    round_one: t('Oto-Pilot 1/3 · Bağımsız fikirler toplanıyor…', 'Autopilot 1/3 · Gathering independent ideas…'),
+    round_two: t('Oto-Pilot 2/3 · Ajanlar fikirleri tartışıyor…', 'Autopilot 2/3 · Agents are debating ideas…'),
+    synthesis: t('Oto-Pilot 3/3 · Nihai karar hazırlanıyor…', 'Autopilot 3/3 · Synthesizing the final decision…'),
+    blueprint_contract: t('Dalga 0 · Proje sözleşmesi kilitleniyor…', 'Wave 0 · Locking the project contract…'),
+  }[autopilotStage] : '';
+
+  const toolsVisible = wideLayout ? rightOpen : drawer === 'tools';
+  const toggleSessions = () => {
+    if (wideLayout) setLeftOpen((open) => !open);
+    else setDrawer((open) => open === 'sessions' ? null : 'sessions');
+  };
+  const toggleTools = () => {
+    if (wideLayout) {
+      setRightOpen(!rightOpen);
+      localStorage.setItem('conceptus_right_open', rightOpen ? '0' : '1');
+    } else setDrawer((open) => open === 'tools' ? null : 'tools');
+  };
+  const closeDrawer = () => setDrawer(null);
+  const selectSession = (id: string) => {
+    closeDrawer();
+    setShowcaseOpen(false);
+    void handleSelectSession(id);
+  };
+  const newSession = () => {
+    closeDrawer();
+    sessionSelection.begin();
+    setShowcaseOpen(false);
+    activateSession(null, 'debate');
+  };
+  const openShowcase = () => {
+    closeDrawer();
+    sessionSelection.begin();
+    if (activeSessionId.current) activateSession(null, 'debate');
+    setShowcaseOpen(true);
+  };
+  const sessionsPanel = (
+    <LeftRail
+      sessions={sessions}
+      listStatus={sessionsStatus}
+      onRetry={() => void loadSessionsList()}
+      activeSession={activeSession}
+      onSelectSession={selectSession}
+      onNewSession={newSession}
+      onDeleteSession={handleDeleteSession}
+      onCollapse={wideLayout ? () => setLeftOpen(false) : closeDrawer}
+    />
+  );
+  const toolsPanel = (
+    <RightToolsBox
+      providers={providers}
+      cooldowns={cooldowns}
+      fallbackPolicy={fallbackPolicy}
+      onUpdateFallbackPolicy={handleUpdateFallbackPolicy}
+      onResetCooldowns={handleResetCooldowns}
+      loadingProviders={loadingProviders}
+      onRefreshProviders={() => void loadProviders(true)}
+      activeSession={activeSession}
+      draftSeats={draftSeats}
+      onSelectStage={(stage) => { setActiveStage(stage); closeDrawer(); }}
+    />
+  );
 
   return (
     <div className="conceptus-bg flex h-screen w-screen overflow-hidden text-[#f7f8f8]">
-      {leftOpen && (
-        <LeftRail
-          sessions={sessions}
-          activeSession={activeSession}
-          onSelectSession={(id) => void handleSelectSession(id)}
-          onNewSession={() => {
-            setActiveSession(null);
-            setActiveRun(false);
-            setAutopilotStage('');
-            setActiveStage('debate');
-          }}
-          onDeleteSession={(id) => void handleDeleteSession(id)}
-          onCollapse={() => setLeftOpen(false)}
-        />
-      )}
+      {wideLayout && leftOpen && sessionsPanel}
 
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
         <TopBar
           activeSession={activeSession}
+          streamStatus={streamStatus}
           activeStage={activeStage}
           onSelectStage={setActiveStage}
           uiMode={uiMode}
           onUiModeChange={handleUiModeChange}
-          leftOpen={leftOpen}
-          onToggleLeft={() => setLeftOpen((v) => !v)}
-          rightOpen={rightOpen}
-          onToggleRight={() =>
-            setRightOpen((v) => {
-              const next = !v;
-              localStorage.setItem('conceptus_right_open', next ? '1' : '0');
-              return next;
-            })
-          }
+          leftOpen={wideLayout && leftOpen}
+          onToggleLeft={toggleSessions}
+          rightOpen={toolsVisible}
+          onToggleRight={toggleTools}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
           installedCount={installedCount}
           totalProviders={providers.length}
           updateInfo={updateInfo}
@@ -969,82 +1106,129 @@ export default function App() {
               rightOpen ? 'lg:mr-0' : ''
             } rounded-2xl border border-white/[0.07] bg-[#0b0c10]/70 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] overflow-hidden`}
           >
-            {activeSession ? (
-              <DebateStage
-                session={activeSession}
-                providers={sessionProviders}
-                detectedIdes={detectedIdes}
-                cooldowns={cooldowns}
-                fallbackPolicy={fallbackPolicy}
-                uiMode={uiMode}
-                activeRun={activeRun}
-                autopilotStage={autopilotStage}
-                activeStage={activeStage}
-                onSelectStage={setActiveStage}
-                onStartNextRound={handleNextRound}
-                onStartRedTeam={handleRedTeam}
-                onStartChallenge={handleTargetedChallenge}
-                onForkSession={handleForkSession}
-                onStartSynthesis={handleSynthesis}
-                onUpdateDecisionGates={handleUpdateDecisionGates}
-                onExtractGates={handleExtractGates}
-                extractingGates={extractingGates}
-                onGenerateBlueprint={handleGenerateBlueprint}
-                onRegenerateBlueprintFile={handleRegenerateBlueprintFile}
-                onRetryFailedBlueprint={handleRetryFailedBlueprint}
-                onRunLint={handleRunLint}
-                onRunAudit={handleRunAudit}
-                onFixAuditIssues={handleFixAuditIssues}
-                onBlueprintFileUpdated={handleBlueprintFileUpdated}
-                onAbort={handleAbort}
-                onSeatsChange={handleActiveSeatsChange}
-              />
-            ) : (
-              <SetupStage
-                providers={sessionProviders}
-                poolHealth={poolHealth}
-                probingPools={probingPools}
-                onProbePools={handleProbePools}
-                onSwitchToHealthySeats={handleSwitchToHealthySeats}
-                loadingProviders={loadingProviders}
-                onRefreshProviders={() => void loadProviders(true)}
-                uiMode={uiMode}
-                seats={draftSeats}
-                onSeatsChange={setDraftSeats}
-                onApplySimplePreset={handleApplySimplePreset}
-                activePreset={activePreset}
-                onStartDebate={handleStartNewDebate}
-                submitting={submitting}
-              />
+            {activeSession && (
+              <Suspense fallback={<ViewLoading />}>
+                <DebateStage
+                  session={activeSession}
+                  providers={sessionProviders}
+                  detectedIdes={detectedIdes}
+                  cooldowns={cooldowns}
+                  fallbackPolicy={fallbackPolicy}
+                  uiMode={uiMode}
+                  activeRun={activeRun}
+                  autopilotStage={phaseLabel}
+                  activeStage={activeStage}
+                  onSelectStage={setActiveStage}
+                  onStartNextRound={handleNextRound}
+                  onStartRedTeam={handleRedTeam}
+                  onStartChallenge={handleTargetedChallenge}
+                  onForkSession={handleForkSession}
+                  onStartSynthesis={handleSynthesis}
+                  onUpdateDecisionGates={handleUpdateDecisionGates}
+                  onExtractGates={handleExtractGates}
+                  extractingGates={extractingGates}
+                  onGenerateBlueprint={handleGenerateBlueprint}
+                  onRegenerateBlueprintFile={handleRegenerateBlueprintFile}
+                  onRetryFailedBlueprint={handleRetryFailedBlueprint}
+                  onRunLint={handleRunLint}
+                  onRunAudit={handleRunAudit}
+                  onFixAuditIssues={handleFixAuditIssues}
+                  onBlueprintFileUpdated={handleBlueprintFileUpdated}
+                  onAbort={handleAbort}
+                  onSeatsChange={handleActiveSeatsChange}
+                />
+              </Suspense>
+            )}
+            {!activeSession && (
+              <div className={showcaseOpen ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+                <SetupStage
+                  providers={sessionProviders}
+                  poolHealth={poolHealth}
+                  probingPools={probingPools}
+                  onProbePools={handleProbePools}
+                  onSwitchToHealthySeats={handleSwitchToHealthySeats}
+                  loadingProviders={loadingProviders}
+                  onRefreshProviders={() => void loadProviders(true)}
+                  uiMode={uiMode}
+                  seats={draftSeats}
+                  onSeatsChange={setDraftSeats}
+                  onApplySimplePreset={handleApplySimplePreset}
+                  activePreset={activePreset}
+                  onStartDebate={handleStartNewDebate}
+                  onOpenShowcase={openShowcase}
+                  paused={showcaseOpen}
+                  submitting={submitting}
+                />
+              </div>
+            )}
+            {!activeSession && showcaseOpen && (
+              <Suspense fallback={<ViewLoading />}>
+                <ShowcaseStage onExit={() => setShowcaseOpen(false)} />
+              </Suspense>
             )}
           </div>
 
-          {rightOpen && (
-            <RightToolsBox
-              providers={providers}
-              cooldowns={cooldowns}
-              fallbackPolicy={fallbackPolicy}
-              onUpdateFallbackPolicy={handleUpdateFallbackPolicy}
-              onResetCooldowns={handleResetCooldowns}
-              loadingProviders={loadingProviders}
-              onRefreshProviders={() => void loadProviders(true)}
-              activeSession={activeSession}
-              draftSeats={draftSeats}
-              onSelectStage={setActiveStage}
-            />
-          )}
+          {wideLayout && rightOpen && toolsPanel}
         </div>
       </div>
 
-      <UpdateModal
-        open={updateModalOpen}
-        onClose={() => setUpdateModalOpen(false)}
-        updateInfo={updateInfo}
-        checking={checkingUpdate}
-        autoCheckEnabled={autoCheckUpdates}
-        onToggleAutoCheck={handleToggleAutoCheck}
-        onCheckNow={() => handleCheckUpdates(true)}
-      />
+      {!wideLayout && drawer === 'sessions' && (
+        <OverlayDialog label={t('Oturumlar', 'Sessions')} onClose={closeDrawer} className="fixed inset-y-0 left-0 m-0 max-h-none max-w-[90vw] overflow-hidden border-r border-white/10 bg-[#090a0e] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/65">
+          {sessionsPanel}
+        </OverlayDialog>
+      )}
+      {!wideLayout && drawer === 'tools' && (
+        <OverlayDialog label={t('Araçlar', 'Tools')} onClose={closeDrawer} className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(20rem,90vw)] overflow-hidden border-l border-white/10 bg-[#090a0e] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/65">
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2 text-sm font-semibold">
+              {t('Araçlar', 'Tools')}
+              <button type="button" data-initial-focus onClick={closeDrawer} aria-label={t('Araçları kapat', 'Close tools')} className="rounded-lg p-2 hover:bg-white/10">
+                <X className="size-4" />
+              </button>
+            </div>
+            {toolsPanel}
+          </div>
+          <ToastHost />
+        </OverlayDialog>
+      )}
+      {(wideLayout || drawer !== 'tools') && <ToastHost />}
+      {paletteOpen && (
+        <CommandPalette
+          sessions={sessions}
+          onSelectSession={selectSession}
+          onClose={() => setPaletteOpen(false)}
+          actions={{
+            new: newSession,
+            sample: submitting ? undefined : openShowcase,
+            language: () => setLang(lang === 'tr' ? 'en' : 'tr'),
+            sessions: toggleSessions,
+            tools: toggleTools,
+            ...(activeSession && {
+              debate: () => { closeDrawer(); setActiveStage('debate'); },
+              synthesis: () => { closeDrawer(); setActiveStage('synthesis'); },
+              blueprint: () => { closeDrawer(); setActiveStage('blueprint'); },
+              export: () => { window.location.assign(getExportUrl(activeSession.id)); },
+            }),
+          }}
+        />
+      )}
+      {updateModalOpen !== null && (
+        <Suspense fallback={updateModalOpen && (
+          <OverlayDialog label={t('Güncelleme Merkezi', 'Update Center')} onClose={closeUpdateModal} className="m-auto rounded-2xl bg-[#0b0c10] p-6 text-zinc-100 backdrop:bg-black/70">
+            <ViewLoading />
+          </OverlayDialog>
+        )}>
+          <UpdateModal
+            open={updateModalOpen}
+            onClose={closeUpdateModal}
+            updateInfo={updateInfo}
+            checking={checkingUpdate}
+            autoCheckEnabled={autoCheckUpdates}
+            onToggleAutoCheck={handleToggleAutoCheck}
+            onCheckNow={() => handleCheckUpdates(true)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

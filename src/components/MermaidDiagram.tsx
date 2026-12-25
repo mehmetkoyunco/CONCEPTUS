@@ -1,5 +1,7 @@
 import { useEffect, useId, useState } from 'react';
-import { Check, Code2, Copy, Eye } from 'lucide-react';
+import { Code2, Copy, Eye } from 'lucide-react';
+import { useI18n } from '../i18n.tsx';
+import { useCopyFeedback } from './ToastHost.tsx';
 
 let mermaidInitialized = false;
 
@@ -12,7 +14,8 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [showCode, setShowCode] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { t } = useI18n();
+  const copy = useCopyFeedback();
 
   useEffect(() => {
     let cancelled = false;
@@ -66,11 +69,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
     };
   }, [code, reactId]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code.trim());
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+  const handleCopy = () => void copy(code.trim());
 
   if (failed || !svg) {
     return (
@@ -82,8 +81,8 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
             onClick={handleCopy}
             className="inline-flex items-center gap-1 text-zinc-400 hover:text-white cursor-pointer"
           >
-            {copied ? <Check className="w-3 h-3 text-[#4cc58a]" /> : <Copy className="w-3 h-3" />}
-            {copied ? 'Kopyalandı' : 'Kopyala'}
+            <Copy className="w-3 h-3" />
+            {t('Kopyala', 'Copy')}
           </button>
         </div>
         <pre className="p-3.5 text-xs font-mono text-zinc-300 overflow-x-auto leading-relaxed">
@@ -113,8 +112,8 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
             onClick={handleCopy}
             className="inline-flex items-center gap-1 text-[10.5px] px-2.5 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.10] text-zinc-300 hover:text-white transition cursor-pointer"
           >
-            {copied ? <Check className="w-3 h-3 text-[#4cc58a]" /> : <Copy className="w-3 h-3" />}
-            {copied ? 'Kopyalandı' : 'Kopyala'}
+            <Copy className="w-3 h-3" />
+            {t('Kopyala', 'Copy')}
           </button>
         </div>
       </div>
