@@ -8,6 +8,7 @@ import cors from 'cors';
 import express from 'express';
 
 const execFileAsync = promisify(execFile);
+import { lintBlueprintPack } from './blueprintLinter.ts';
 import { analyzeIdeaComplexity, estimateSessionBudget } from './complexity.ts';
 import { discoverProviders, prewarmProviders } from './discovery.ts';
 import {
@@ -1036,9 +1037,10 @@ app.patch('/api/sessions/:id/blueprint/files/:fileId', (req, res) => {
   }
   if (typeof req.body?.content === 'string') {
     file.content = req.body.content;
+    session.blueprint.lint = lintBlueprintPack(session);
     saveSession(session);
   }
-  res.json({ file });
+  res.json({ file, lint: session.blueprint.lint });
 });
 
 // Download all generated MD files as a .zip pack

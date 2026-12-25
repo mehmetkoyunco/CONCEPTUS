@@ -50,9 +50,15 @@ import {
   redactUploadedSecrets,
 } from '../utils/fileSafety.ts';
 import { getUsableSeats } from '../utils/seatPresets.ts';
+import { hasSetupDraft, type SetupDraft } from '../utils/setupDraft.ts';
 import { SeatEditorList } from './SeatEditorList.tsx';
 
 interface SetupStageProps {
+  draft: SetupDraft;
+  onDraftChange: (update: (draft: SetupDraft) => SetupDraft) => void;
+  onClearDraft: () => void;
+  comparison: { repo?: { meta: RepoSnapshotMeta; snapshot: string } } | null;
+  onDiscardComparisonRepo: () => void;
   providers: ProviderInfo[];
   poolHealth: ProviderPoolHealth[];
   probingPools: boolean;
@@ -160,6 +166,11 @@ const DESIGN_PRESETS = [
 ];
 
 export function SetupStage({
+  draft,
+  onDraftChange,
+  onClearDraft,
+  comparison,
+  onDiscardComparisonRepo,
   providers,
   poolHealth,
   probingPools,
@@ -178,8 +189,8 @@ export function SetupStage({
   submitting,
 }: SetupStageProps) {
   const { lang, t } = useI18n();
-  const [title, setTitle] = useState('');
-  const [idea, setIdea] = useState('');
+  const { title, idea, constraints, context: contextText } = draft;
+  const updateDraft = (patch: Partial<SetupDraft>) => onDraftChange((current) => ({ ...current, ...patch }));
   const [domain, setDomain] = useState<DomainMode>('app_product');
   const [projectMode, setProjectMode] = useState<ProjectMode>('new_app');
   const [targetCodingTools, setTargetCodingTools] = useState<CodingToolId[]>(() => {
@@ -191,25 +202,24 @@ export function SetupStage({
     }
     return ['antigravity'];
   });
-  const [constraints, setConstraints] = useState('');
   const [limitProviders, setLimitProviders] = useState(true);
-  const [contextText, setContextText] = useState('');
-  const [showExtras, setShowExtras] = useState(false);
+  const [attachedText, setAttachedText] = useState('');
+  const [showExtras, setShowExtras] = useState(() => Boolean(constraints || contextText));
   const [showDesignBar, setShowDesignBar] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [showAgentsDrawer, setShowAgentsDrawer] = useState(false);
+  const [showAgentsDrawer, setShowAgentsDrawer] = useState(comparison !== null);
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [selectedBudget, setSelectedBudget] = useState<string | null>(null);
   const [selectedDesign, setSelectedDesign] = useState<string | null>(null);
   const copy = useCopyFeedback();
   const [showRepoBar, setShowRepoBar] = useState(false);
-  const [repoPathInput, setRepoPathInput] = useState('');
+  const [repoPathInput, setRepoPathInput] = useState(comparison?.repo?.meta.folderPath ?? '');
   const [scanningRepo, setScanningRepo] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
   const [repoMeta, setRepoMeta] = useState<RepoSnapshotMeta | undefined>(
-    undefined
+    comparison?.repo?.meta
   );
-  const [repoSnapshot, setRepoSnapshot] = useState('');
+  const [repoSnapshot, setRepoSnapshot] = useState(comparison?.repo?.snapshot ?? '');
   const [autoPilot, setAutoPilot] = useState(true);
 
   // Smart Idea Clarifier state
@@ -276,7 +286,7 @@ export function SetupStage({
       void analyzeIdeaClient({
         idea: trimmed,
         constraints,
-        contextText,
+        contextText: [contextText, attachedText].filter(Boolean).join('\n\n'),
         domain,
         caliber,
         seatCount: activeSeatCount || 3,
@@ -290,7 +300,7 @@ export function SetupStage({
         });
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [idea, constraints, contextText, domain, caliber, activeSeatCount, paused]);
+  }, [idea, constraints, contextText, attachedText, domain, caliber, activeSeatCount, paused]);
   const answeredClarifyCount = clarifyQuestions.filter(
     (q) => q.selectedOptionId || q.customAnswer?.trim()
   ).length;
@@ -336,7 +346,7 @@ export function SetupStage({
     }
 
     if (chunks.length > 0) {
-      setContextText((prev) =>
+      setAttachedText((prev) =>
         prev.trim() ? `${prev.trim()}\n\n${chunks.join('\n\n')}` : chunks.join('\n\n')
       );
       setShowExtras(true);
@@ -351,10 +361,12 @@ export function SetupStage({
     setScanningRepo(true);
     try {
       const res = await scanRepoFolder(folderPath);
+      if (!formRef.current) return;
+      onDiscardComparisonRepo();
       setRepoMeta(res.meta);
       setRepoSnapshot(res.snapshotText);
       setRepoPathInput(res.meta.folderPath);
-      if (!title.trim()) setTitle(res.meta.rootName);
+      onDraftChange((current) => current.title.trim() ? current : { ...current, title: res.meta.rootName });
       setShowRepoBar(false);
     } catch (err: any) {
       setError(t(err?.message || 'Klasör taranamadı.', 'Could not scan the folder. Check that the path exists and is readable.'));
@@ -473,7 +485,7 @@ export function SetupStage({
     const mergedConstraints = [designBlock, clarifyBlock, constraints.trim()]
       .filter(Boolean)
       .join('\n\n');
-    const mergedContext = [repoSnapshot, contextText.trim()]
+    const mergedContext = [repoSnapshot, contextText.trim(), attachedText.trim()]
       .filter(Boolean)
       .join('\n\n');
 
@@ -674,16 +686,32 @@ export function SetupStage({
               <input
                 type="text"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => updateDraft({ title: e.target.value })}
                 placeholder={t('Proje adı (isteğe bağlı)', 'Project name (optional)')}
                 className="glass-input text-xs rounded-full px-3.5 py-1.5 text-zinc-200 placeholder:text-zinc-600 w-52"
               />
+              {(hasSetupDraft(draft) || attachedText || repoSnapshot) && (
+                <button
+                  type="button"
+                  disabled={submitting || scanningRepo || pickingFolder}
+                  onClick={() => {
+                    onClearDraft();
+                    setAttachedText('');
+                    setRepoSnapshot('');
+                    setRepoMeta(undefined);
+                    setRepoPathInput('');
+                  }}
+                  className="text-xs text-zinc-400 hover:text-white disabled:opacity-40"
+                >
+                  {t('Taslağı temizle', 'Clear draft')}
+                </button>
+              )}
             </div>
 
             {/* Clean Main Input */}
             <textarea
               value={idea}
-              onChange={(e) => setIdea(e.target.value)}
+              onChange={(e) => updateDraft({ idea: e.target.value })}
               rows={4}
               placeholder={
                 projectMode === 'existing_feature'
@@ -708,9 +736,8 @@ export function SetupStage({
                     key={sample.title}
                     type="button"
                     onClick={() => {
-                      setTitle(sample.title);
                       setDomain(sample.domain);
-                      setIdea(t(sample.text, sample.textEn));
+                      updateDraft({ title: sample.title, idea: t(sample.text, sample.textEn) });
                     }}
                     className="text-[11px] px-2.5 py-1 rounded-full bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
                   >
@@ -930,6 +957,7 @@ export function SetupStage({
                   onClick={() => {
                     setRepoMeta(undefined);
                     setRepoSnapshot('');
+                    onDiscardComparisonRepo();
                   }}
                   title={t('Klasör bağlamını kaldır', 'Remove linked folder context')}
                   className="p-0.5 rounded-full hover:bg-white/15 text-zinc-300 cursor-pointer shrink-0"
@@ -1023,7 +1051,7 @@ export function SetupStage({
                     type="button"
                     onClick={() => setAttachMenuOpen((v) => !v)}
                     className={`glass-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs cursor-pointer ${
-                      repoMeta || constraints.trim() || contextText.trim()
+                      repoMeta || constraints.trim() || contextText.trim() || attachedText
                         ? 'text-[#88ece7] border-[#3fd0c9]/35'
                         : 'text-zinc-300 hover:text-white'
                     }`}
@@ -1111,7 +1139,7 @@ export function SetupStage({
                   <summary>{t('Paylaşım önizlemesi', 'Sharing preview')}</summary>
                   <label><input type="checkbox" checked={limitProviders} onChange={(e) => setLimitProviders(e.target.checked)} /> {t('Yalnızca seçili sağlayıcılar', 'Only selected providers')}</label>
                   <p>{(limitProviders ? [...new Set(seats.filter(s => s.enabled).map(s => s.provider))] : providers.filter(p => p.installed).map(p => p.id)).join(', ')}</p>
-                  <pre className="max-h-48 max-w-sm overflow-auto whitespace-pre-wrap">{[repoSnapshot, contextText].filter(Boolean).join('\n\n') || t('Ek dosya yok', 'No attached files')}</pre>
+                  <pre className="max-h-48 max-w-sm overflow-auto whitespace-pre-wrap">{[repoSnapshot, contextText, attachedText].filter(Boolean).join('\n\n') || t('Ek dosya yok', 'No attached files')}</pre>
                 </details>
                 <button
                   type="submit"
@@ -1217,7 +1245,7 @@ export function SetupStage({
                   </label>
                   <textarea
                     value={constraints}
-                    onChange={(e) => setConstraints(e.target.value)}
+                    onChange={(e) => updateDraft({ constraints: e.target.value })}
                     rows={3}
                     placeholder={t('Örn: Tek kişiyim, 2 haftada çıkmalı, ekstra maliyet sıfır olmalı...', 'Example: One developer, two weeks, and no additional cost...')}
                     className="glass-input w-full rounded-xl px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600"
@@ -1229,11 +1257,20 @@ export function SetupStage({
                   </label>
                   <textarea
                     value={contextText}
-                    onChange={(e) => setContextText(e.target.value)}
+                    onChange={(e) => updateDraft({ context: e.target.value })}
                     rows={3}
-                    placeholder={t('Tüm ajanların ortak göreceği notlar veya yüklenen dosyalar...', 'Notes or attached files shared with all agents...')}
+                    placeholder={t('Tüm ajanların ortak göreceği notlar...', 'Notes shared with all agents...')}
                     className="glass-input w-full rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 placeholder:text-zinc-600"
                   />
+                  {attachedText && (
+                    <textarea
+                      aria-label={t('Ekli dosya içeriği (yerel taslağa kaydedilmez)', 'Attached file content (not saved in the local draft)')}
+                      value={attachedText}
+                      onChange={(e) => setAttachedText(e.target.value)}
+                      rows={3}
+                      className="glass-input mt-2 w-full rounded-xl px-3 py-2 text-xs font-mono text-zinc-200"
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -1334,7 +1371,7 @@ export function SetupStage({
           )}
 
           {/* PRO MOD: Clean Collapsible Agent Table (Never clutters the screen unless opened!) */}
-          {uiMode === 'pro' && (
+          {(uiMode === 'pro' || comparison) && (
             <div className="space-y-3">
               <button
                 type="button"

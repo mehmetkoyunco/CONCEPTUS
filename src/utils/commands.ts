@@ -1,7 +1,7 @@
 import type { AppLang } from '../i18n.tsx';
 import type { SessionSummary } from '../types.ts';
 
-export type CommandId = 'new' | 'sample' | 'language' | 'sessions' | 'tools' | 'recent' | 'debate' | 'synthesis' | 'blueprint' | 'export';
+export type CommandId = 'new' | 'sample' | 'language' | 'sessions' | 'tools' | 'recent' | 'rerun' | 'debate' | 'synthesis' | 'blueprint' | 'export';
 
 export interface Command {
   id: string;
@@ -20,6 +20,7 @@ export function buildCommands(
     ['sessions', 'Oturumlar Panelini Aç / Kapat', 'Toggle Sessions Rail'],
     ['tools', 'Araçlar Panelini Aç / Kapat', 'Toggle Tools Drawer'],
     ['recent', 'Son Oturumları Aç', 'Open Recent Sessions'],
+    ['rerun', 'Farklı modellerle baştan çalıştır', 'Re-run with different models'],
     ['debate', 'Tartışmaya Git', 'Go to Debate'],
     ['synthesis', 'Karara Git', 'Go to Decision'],
     ['blueprint', 'Proje Planına Git', 'Go to Blueprint'],
