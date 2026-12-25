@@ -80,6 +80,10 @@ describe('Storage, ZIP Export & AGENTS.md Bridge Generation', () => {
             provider: 'codex',
             model: 'gpt-6-luna',
           },
+          ...(['running', 'error', 'pending', 'aborted'] as const).map((status) => ({
+            id: status, filename: status + '.md', title: status, purpose: 'Incomplete file',
+            status, content: 'Partial content', provider: 'codex' as const, model: 'gpt-6-luna',
+          })),
         ],
       },
       createdAt: Date.now(),
@@ -98,6 +102,10 @@ describe('Storage, ZIP Export & AGENTS.md Bridge Generation', () => {
     expect(zipPaths.some((p) => p.endsWith('/05_AGENTS_START_HERE.md'))).toBe(true);
     expect(zipPaths.some((p) => p.endsWith('/CLAUDE.md'))).toBe(false);
     expect(zipPaths.some((p) => p.endsWith('/.cursor/rules/conceptus-architecture.mdc'))).toBe(false);
+    const incompleteNames = ['running.md', 'error.md', 'pending.md', 'aborted.md'];
+    for (const filename of incompleteNames) {
+      expect(zipPaths.some((p) => p.endsWith('/' + filename))).toBe(false);
+    }
 
     // 2. Default Folder export writes only universal files (6 total: 2 MDs + README + AGENTS + MASTER_DECISION + PROJECT_CONTRACT)
     fs.writeFileSync(path.join(tempExportDir, 'README.md'), 'Owner notes');
@@ -109,6 +117,9 @@ describe('Storage, ZIP Export & AGENTS.md Bridge Generation', () => {
     expect(fs.existsSync(path.join(exported.folderPath, '01_PRODUCT_VISION.md'))).toBe(true);
     expect(fs.existsSync(path.join(exported.folderPath, 'CLAUDE.md'))).toBe(false);
     expect(fs.existsSync(path.join(exported.folderPath, '.cursor', 'rules', 'conceptus-architecture.mdc'))).toBe(false);
+    for (const filename of incompleteNames) {
+      expect(fs.existsSync(path.join(exported.folderPath, filename))).toBe(false);
+    }
 
     const bridge = fs.readFileSync(path.join(exported.folderPath, 'AGENTS.md'), 'utf8');
     expect(bridge).toContain('01_PRODUCT_VISION.md');

@@ -516,15 +516,14 @@ export async function saveBlueprintFileContent(
   sessionId: string,
   fileId: string,
   content: string
-): Promise<GeneratedMdFile> {
-  const data = await requestJson<{ file: GeneratedMdFile }>(
+) {
+  return requestJson<{ file: GeneratedMdFile; lint?: BlueprintLintReport }>(
     `/api/sessions/${sessionId}/blueprint/files/${fileId}`,
     {
       method: 'PATCH',
       body: JSON.stringify({ content }),
     }
   );
-  return data.file;
 }
 
 export async function saveBlueprintToLocalFolder(

@@ -52,6 +52,7 @@ import {
   type DebateSession,
   type DetectedIde,
   type FallbackPolicy,
+  type BlueprintLintReport,
   type GeneratedMdFile,
   type IdeId,
   type PoolCooldown,
@@ -112,7 +113,7 @@ interface BlueprintStageProps {
     provider: ProviderId;
     model: string;
   }) => Promise<void>;
-  onFileContentUpdated: (file: GeneratedMdFile) => void;
+  onFileContentUpdated: (sessionId: string, file: GeneratedMdFile, lint?: BlueprintLintReport) => void;
   onAbort: () => Promise<void>;
 }
 
@@ -305,13 +306,7 @@ export function BlueprintStage({
   const selectedPlanCount = planFiles.filter((f) => f.selected).length;
   const doneCount =
     session.blueprint?.files.filter((f) => f.status === 'done').length || 0;
-  const failedCount =
-    session.blueprint?.files.filter(
-      (f) =>
-        f.status === 'error' ||
-        f.status === 'aborted' ||
-        (!f.content.trim() && f.status !== 'running' && f.status !== 'pending')
-    ).length || 0;
+  const failedCount = session.blueprint?.files.filter((f) => f.status !== 'done').length || 0;
   const totalCount = session.blueprint?.files.length || 0;
   const lockedGateCount = (session.synthesis?.decisionGates || []).filter(
     (g) => g.selectedOptionId || g.customNote?.trim()
@@ -570,12 +565,12 @@ export function BlueprintStage({
     if (!activeFile) return;
     setSavingEdit(true);
     try {
-      const updated = await saveBlueprintFileContent(
+      const { file, lint } = await saveBlueprintFileContent(
         session.id,
         activeFile.id,
         draftContent
       );
-      onFileContentUpdated(updated);
+      onFileContentUpdated(session.id, file, lint);
       setEditMode(false);
     } catch (err: any) {
       setError(err?.message || 'Düzenleme kaydedilemedi.');
@@ -650,6 +645,9 @@ export function BlueprintStage({
 
             {failedCount > 0 && !showPlanner && !activeRun && (
               <div className="flex items-center gap-1.5 rounded-full bg-[#f0b44c]/12 border border-[#f0b44c]/40 p-1 pl-2.5 flex-wrap">
+                <span role="status" className="text-xs text-[#fde3a7]">
+                  {t('Yarım kalan veya başarısız dosyalar var.', 'Some files were interrupted or failed.')}
+                </span>
                 <select
                   value={retryProvider}
                   onChange={(e) => {
@@ -665,7 +663,7 @@ export function BlueprintStage({
                       'auto';
                     setRetryModel(healthyFirst);
                   }}
-                  title="Eksik dosyaları tamamlayacak yedek ajan"
+                  title={t('Kurtarma sağlayıcısı', 'Recovery provider')}
                   className="text-[11px] bg-transparent text-[#fde3a7] font-medium focus:outline-none cursor-pointer"
                 >
                   {installedProviders.map((p) => (
@@ -677,7 +675,7 @@ export function BlueprintStage({
                 <select
                   value={retryModel}
                   onChange={(e) => setRetryModel(e.target.value)}
-                  title="Eksik dosyaları tamamlayacak yedek model"
+                  title={t('Kurtarma modeli', 'Recovery model')}
                   className="text-[11px] font-mono bg-black/35 text-white rounded-full px-2.5 py-1 focus:outline-none max-w-[165px] cursor-pointer"
                 >
                   {(retryProviderInfo?.models || []).map((m) => {
@@ -697,7 +695,7 @@ export function BlueprintStage({
                   className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-[#f0b44c] hover:bg-[#f5c46d] text-[#060709] font-semibold transition cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" />
-                  Eksik {failedCount} Tamamla
+                  {t(`${failedCount} Dosyayı Yeniden Dene`, `Retry ${failedCount} ${failedCount === 1 ? 'File' : 'Files'}`)}
                 </button>
               </div>
             )}
@@ -748,7 +746,7 @@ export function BlueprintStage({
                           <Archive className="w-3.5 h-3.5 shrink-0" />
                           {t(`ZIP Paketini İndir (${doneCount} MD)`, `Download ZIP Bundle (${doneCount} MD)`)}
                         </a>
-                        {activeFile?.content && (
+                        {activeFile?.status === 'done' && activeFile.content.trim() && (
                           <button
                             type="button"
                             onClick={() => { handleDownloadSingle(activeFile); setExportMenuOpen(false); }}
@@ -1699,16 +1697,16 @@ export function BlueprintStage({
                               }`}
                             />
                           )}
-                          {file.status === 'running' && (
+                          {activeRun && file.status === 'running' && (
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#958fff] shrink-0" />
                           )}
-                          {file.status === 'pending' && (
+                          {activeRun && file.status === 'pending' && (
                             <span className="text-[10px] text-zinc-500">sıra</span>
                           )}
                           {file.status === 'done' && (
                             <CheckCircle2 className="w-3.5 h-3.5 text-[#4cc58a] shrink-0" />
                           )}
-                          {file.status === 'error' && (
+                          {!activeRun && file.status !== 'done' && (
                             <AlertTriangle className="w-3.5 h-3.5 text-[#ff7a6e] shrink-0" />
                           )}
                         </div>
@@ -1866,7 +1864,7 @@ export function BlueprintStage({
 
                         <button
                           onClick={() => handleDownloadSingle(activeFile)}
-                          disabled={!activeFile.content}
+                          disabled={activeFile.status !== 'done' || !activeFile.content.trim()}
                           className="glass-pill inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full text-zinc-200 hover:text-white cursor-pointer disabled:opacity-40"
                         >
                           <Download className="w-3.5 h-3.5" />
@@ -1976,6 +1974,12 @@ export function BlueprintStage({
                     )}
 
                     <div key={activeFile.id} className="p-5 flex-1 overflow-y-auto max-h-[68vh]">
+                      {activeFile.status === 'done' && activeFile.error && (
+                        <p role="status" className="mb-4 rounded-xl bg-[#f0b44c]/10 p-3 text-xs text-[#fde3a7]">
+                          {t('Yeniden üretim tamamlanmadı. Önceki sürüm korundu.', 'Regeneration did not complete. The previous version was kept.')}
+                          {' '}{activeFile.error}
+                        </p>
+                      )}
                       {activeFile.status === 'error' ? (
                         <div className="rounded-2xl bg-[#ff7a6e]/10 border border-[#ff7a6e]/30 p-5 text-xs text-[#ffb4ad] space-y-4">
                           <div>
@@ -2047,6 +2051,10 @@ export function BlueprintStage({
                             </p>
                           </div>
                         </div>
+                      ) : !activeRun && activeFile.status !== 'done' ? (
+                        <p className="text-xs text-[#fde3a7]">
+                          {t('Bu dosyanın üretimi yarım kaldı. Yukarıdan yeniden deneyebilirsin.', 'This file was interrupted. Use the recovery action above to retry it.')}
+                        </p>
                       ) : editMode ? (
                         <div className="space-y-3">
                           <textarea

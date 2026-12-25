@@ -51,6 +51,7 @@ import {
   type DetectedIde,
   type DomainMode,
   type FallbackPolicy,
+  type BlueprintLintReport,
   type GeneratedMdFile,
   type PoolCooldown,
   type ProjectMode,
@@ -68,6 +69,7 @@ import {
 } from './types.ts';
 import { buildSeatsForPreset, reconcilePresetSeats } from './utils/seatPresets.ts';
 import { createSessionSelection, getRestorableSessionId, LAST_SESSION_KEY } from './utils/sessionSelection.ts';
+import { EMPTY_SETUP_DRAFT, getComparisonDraft, loadSetupDraft, saveSetupDraft, type SetupDraft } from './utils/setupDraft.ts';
 
 const DebateStage = lazy(() => import('./components/DebateStage.tsx').then(({ DebateStage }) => ({ default: DebateStage })));
 const UpdateModal = lazy(() => import('./components/UpdateModal.tsx').then(({ UpdateModal }) => ({ default: UpdateModal })));
@@ -138,6 +140,9 @@ function Workspace() {
   const [streamStatus, setStreamStatus] = useState<StreamConnectionStatus>('reconnecting');
   const [extractingGates, setExtractingGates] = useState(false);
   const [draftSeats, setDraftSeats] = useState<SeatConfig[]>([]);
+  const [setupDraft, setSetupDraft] = useState(loadSetupDraft);
+  const setupDraftRef = useRef(setupDraft);
+  const [comparison, setComparison] = useState<{ repo?: ReturnType<typeof getComparisonDraft>['repo'] } | null>(null);
   const [activePreset, setActivePreset] = useState<SimplePresetId>('balanced');
   const activePresetRef = useRef<SimplePresetId>(activePreset);
   const [uiMode, setUiMode] = useState<UiMode>(() => {
@@ -721,6 +726,18 @@ function Workspace() {
     ? providers.filter(p => activeSession.allowedProviders!.includes(p.id))
     : providers;
 
+  const updateSetupDraft = (update: (draft: SetupDraft) => SetupDraft) => {
+    const draft = update(setupDraftRef.current);
+    setupDraftRef.current = draft;
+    setSetupDraft(draft);
+    saveSetupDraft(draft);
+  };
+
+  const clearDraft = () => {
+    updateSetupDraft(() => EMPTY_SETUP_DRAFT);
+    setComparison(null);
+  };
+
   const handleStartNewDebate = async (payload: {
     title: string;
     idea: string;
@@ -736,6 +753,7 @@ function Workspace() {
     limitProviders?: boolean;
   }) => {
     const isCurrent = sessionSelection.begin();
+    const submittedDraft = setupDraftRef.current;
     let createdId: string | undefined;
     setSubmitting(true);
     try {
@@ -754,17 +772,17 @@ function Workspace() {
         seats: payload.seats,
       });
       createdId = created.id;
-      if (isCurrent()) activateSession(created, 'debate', true);
-
       if (payload.autoPilot) {
         const judge = pickDefaultJudge(providers.filter(p => !created.allowedProviders || created.allowedProviders.includes(p.id)), payload.seats);
         await triggerAutoPilot(created.id, { seats: payload.seats, judge });
       } else {
         await triggerRound(created.id, undefined, payload.seats);
       }
+      if (setupDraftRef.current === submittedDraft) clearDraft();
+      if (isCurrent()) activateSession(created, 'debate', true);
       await loadSessionsList();
     } catch (err) {
-      if (createdId && activeSessionId.current === createdId) setActiveRun(false);
+      if (createdId) void loadSessionsList();
       throw err;
     } finally {
       setSubmitting(false);
@@ -916,13 +934,14 @@ function Workspace() {
     }
   };
 
-  const handleBlueprintFileUpdated = (file: GeneratedMdFile) => {
+  const handleBlueprintFileUpdated = (sessionId: string, file: GeneratedMdFile, lint?: BlueprintLintReport) => {
     setActiveSession((prev) => {
-      if (!prev || !prev.blueprint) return prev;
+      if (!prev || prev.id !== sessionId || !prev.blueprint) return prev;
       return {
         ...prev,
         blueprint: {
           ...prev.blueprint,
+          lint,
           files: prev.blueprint.files.map((f) => (f.id === file.id ? file : f)),
         },
       };
@@ -1017,6 +1036,13 @@ function Workspace() {
     sessionSelection.begin();
     setShowcaseOpen(false);
     activateSession(null, 'debate');
+  };
+  const rerunWithDifferentModels = () => {
+    if (!activeSession || submitting) return;
+    const { draft, repo } = getComparisonDraft(activeSession);
+    updateSetupDraft(() => draft);
+    setComparison({ repo });
+    newSession();
   };
   const openShowcase = () => {
     closeDrawer();
@@ -1123,6 +1149,7 @@ function Workspace() {
                   onStartRedTeam={handleRedTeam}
                   onStartChallenge={handleTargetedChallenge}
                   onForkSession={handleForkSession}
+                  onRerun={submitting ? undefined : rerunWithDifferentModels}
                   onStartSynthesis={handleSynthesis}
                   onUpdateDecisionGates={handleUpdateDecisionGates}
                   onExtractGates={handleExtractGates}
@@ -1142,6 +1169,11 @@ function Workspace() {
             {!activeSession && (
               <div className={showcaseOpen ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
                 <SetupStage
+                  draft={setupDraft}
+                  onDraftChange={updateSetupDraft}
+                  onClearDraft={clearDraft}
+                  comparison={comparison}
+                  onDiscardComparisonRepo={() => setComparison((current) => current ? {} : null)}
                   providers={sessionProviders}
                   poolHealth={poolHealth}
                   probingPools={probingPools}
@@ -1204,6 +1236,7 @@ function Workspace() {
             sessions: toggleSessions,
             tools: toggleTools,
             ...(activeSession && {
+              rerun: submitting ? undefined : rerunWithDifferentModels,
               debate: () => { closeDrawer(); setActiveStage('debate'); },
               synthesis: () => { closeDrawer(); setActiveStage('synthesis'); },
               blueprint: () => { closeDrawer(); setActiveStage('blueprint'); },

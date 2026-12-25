@@ -25,6 +25,17 @@ it('matches query tokens regardless of order, case, or Turkish diacritics', () =
   expect(filterCommands(commands, 'no match', 'tr')).toEqual([]);
 });
 
+it('offers the active session rerun command in both languages', () => {
+  const rerun = vi.fn();
+  expect(buildCommands('en', {})).toEqual([]);
+  const [english] = buildCommands('en', { rerun });
+  expect(english.label).toBe('Re-run with different models');
+  const [turkish] = filterCommands(buildCommands('tr', { rerun }), 'farkli modellerle', 'tr');
+  expect(turkish.label).toBe('Farklı modellerle baştan çalıştır');
+  turkish.run();
+  expect(rerun).toHaveBeenCalledOnce();
+});
+
 it('presents recent sessions newest first and dispatches the selected session ID', () => {
   const select = vi.fn();
   const older: SessionSummary = {

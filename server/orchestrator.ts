@@ -247,14 +247,15 @@ async function executeRoundInternal(
   sessionId: string,
   session: DebateSession,
   controller: AbortController,
-  userGuidance?: string
+  userGuidance?: string,
+  roundNumber = session.rounds.length + 1,
+  interruptedRound?: DebateRound
 ): Promise<DebateRound> {
   const enabledSeats = session.seats.filter((s) => s.enabled);
   if (enabledSeats.length === 0) {
     throw new Error('En az 1 aktif ajan koltuğu seçmelisin.');
   }
 
-  const roundNumber = session.rounds.length + 1;
   const kind: DebateRound['kind'] =
     roundNumber === 1
       ? 'blind_analysis'
@@ -270,7 +271,7 @@ async function executeRoundInternal(
         : `İleri Evrim (v${roundNumber})`;
 
   const previousRound =
-    roundNumber > 1 ? session.rounds[session.rounds.length - 1] : undefined;
+    session.rounds.find((round) => round.roundNumber === roundNumber - 1);
 
   const cappedSeats = enabledSeats.slice(0, MAX_ACTIVE_SEATS_PER_ROUND);
   const responses: SeatResponse[] = cappedSeats.map((seat, idx) => ({
@@ -285,7 +286,7 @@ async function executeRoundInternal(
     content: '',
   }));
 
-  const round: DebateRound = {
+  const round: DebateRound = interruptedRound ?? {
     roundNumber,
     kind,
     title,
@@ -295,12 +296,34 @@ async function executeRoundInternal(
     responses,
   };
 
-  session.rounds.push(round);
+  if (!interruptedRound) session.rounds.push(round);
+  if (round.responses.length === 0) round.responses = responses;
+  const unfinished = round.responses.filter(isInterruptedSeatResponse);
+  for (const response of unfinished) {
+    Object.assign(response, {
+      status: 'pending', content: '', error: undefined, fallbackFrom: undefined,
+      startedAt: undefined, finishedAt: undefined, durationMs: undefined, usage: undefined,
+    });
+  }
+  round.finishedAt = undefined;
   saveSession(session);
   broadcast(sessionId, { type: 'round_started', round });
 
-  await runWithConcurrency(cappedSeats, MAX_DEBATE_CONCURRENCY, async (seat, idx) => {
-      const seatResp = round.responses[idx];
+  await runWithConcurrency(unfinished, MAX_DEBATE_CONCURRENCY, async (seatResp) => {
+      if (controller.signal.aborted) return;
+      const seat: SeatConfig = session.seats.find((candidate) => candidate.id === seatResp.seatId) ?? {
+        id: seatResp.seatId,
+        label: seatResp.seatLabel,
+        provider: seatResp.provider,
+        model: seatResp.model,
+        role: seatResp.role,
+        customRoleTitle: seatResp.customRoleTitle,
+        effort: 'default',
+        economyMode: false,
+        enabled: true,
+      };
+      seatResp.provider = seat.provider;
+      seatResp.model = seat.model;
       seatResp.status = 'running';
       seatResp.startedAt = Date.now();
       broadcast(sessionId, {
@@ -317,7 +340,7 @@ async function executeRoundInternal(
               seat,
               previousRound,
               roundNumber,
-              userGuidance
+              round.userGuidance
             );
 
       try {
@@ -394,6 +417,10 @@ async function executeRoundInternal(
   });
 
   return round;
+}
+
+function isInterruptedSeatResponse(response: SeatResponse): boolean {
+  return response.status === 'pending' || response.status === 'running' || response.status === 'aborted';
 }
 
 async function executeSynthesisInternal(
@@ -544,16 +571,14 @@ export async function startAutoPilot(
 
   void (async () => {
     try {
-      // Stage 1: Round 1 (Blind)
-      if (session.rounds.length === 0 && !controller.signal.aborted) {
-        setAutopilotStage(sessionId, 'round_one');
-        await executeRoundInternal(sessionId, session, controller);
-      }
-
-      // Stage 2: Round 2 (Cross Debate)
-      if (session.rounds.length === 1 && !controller.signal.aborted) {
-        setAutopilotStage(sessionId, 'round_two');
-        await executeRoundInternal(sessionId, session, controller);
+      for (const [roundNumber, stage] of [[1, 'round_one'], [2, 'round_two']] as const) {
+        if (controller.signal.aborted) return;
+        const round = session.rounds.find((entry) => entry.roundNumber === roundNumber);
+        if (round?.finishedAt && round.responses.length > 0 && !round.responses.some(isInterruptedSeatResponse)) {
+          continue;
+        }
+        setAutopilotStage(sessionId, stage);
+        await executeRoundInternal(sessionId, session, controller, round?.userGuidance, roundNumber, round);
       }
 
       // Stage 3: Master Decision
@@ -1072,7 +1097,9 @@ export async function regenerateBlueprintFile(
     throw new Error('MD paketi bulunamadı.');
   }
 
-  const target = session.blueprint.files.find((f) => f.id === fileId);
+  const files = session.blueprint.files;
+  const index = files.findIndex((f) => f.id === fileId);
+  let target = files[index];
   if (!target) throw new Error('Dosya bulunamadı.');
 
   const allSpecs: BlueprintFileSpec[] = session.blueprint.files.map((f) => ({
@@ -1084,7 +1111,8 @@ export async function regenerateBlueprintFile(
   }));
   const targetSpec = allSpecs.find((s) => s.id === fileId)!;
   const depth = options.depth || session.blueprint.depth || 'concise';
-  const previousContent = target.content;
+  const previousFile = { ...target };
+  const previousContent = previousFile.content;
 
   target.status = 'running';
   target.content = '';
@@ -1094,8 +1122,6 @@ export async function regenerateBlueprintFile(
   target.startedAt = Date.now();
   target.finishedAt = undefined;
   target.durationMs = undefined;
-  saveSession(session);
-
   const controller = new AbortController();
   activeRuns.set(sessionId, { controller, startedAt: Date.now(), session });
   broadcast(sessionId, { type: 'blueprint_file_started', fileId: target.id });
@@ -1144,6 +1170,9 @@ export async function regenerateBlueprintFile(
           });
         },
       });
+      if (controller.signal.aborted) throw new Error('ABORTED');
+      const content = stripOuterFence(result.content);
+      if (!content.trim()) throw new Error('Üretilen dosya boş.');
       target.provider = result.usedProvider;
       target.model = result.usedModel;
       if (result.fallbackNotice) {
@@ -1151,7 +1180,7 @@ export async function regenerateBlueprintFile(
       } else {
         target.fallbackFrom = undefined;
       }
-      target.content = stripOuterFence(result.content);
+      target.content = content;
       target.status = 'done';
       target.finishedAt = Date.now();
       target.durationMs = result.durationMs;
@@ -1165,6 +1194,9 @@ export async function regenerateBlueprintFile(
       } else {
         target.status = 'error';
         target.error = msg;
+      }
+      if (previousFile.status === 'done' && previousContent.trim()) {
+        target = files[index] = { ...previousFile, error: target.error };
       }
     } finally {
       if (session.blueprint) {
@@ -1397,7 +1429,7 @@ export async function retryFailedBlueprintFiles(
   }
 
   const failedFiles = session.blueprint.files.filter(
-    (f) => f.status === 'error' || f.status === 'aborted' || !f.content.trim()
+    (f) => f.status !== 'done'
   );
   if (failedFiles.length === 0) {
     throw new Error('Tamamlanacak eksik veya hatalı MD dosyası yok.');

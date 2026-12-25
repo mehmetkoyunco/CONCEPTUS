@@ -391,12 +391,12 @@ function exportEntries(
     add('PROJECT_CONTRACT.json', session.blueprint.contract.rawJson);
   }
 
-  if (session.synthesis?.content) {
+  if (session.synthesis?.status === 'done' && session.synthesis.content.trim()) {
     add('MASTER_DECISION.md', session.synthesis.content);
   }
 
   for (const file of session.blueprint.files) {
-    if (file.content.trim()) {
+    if (file.status === 'done' && file.content.trim()) {
       if (!/^[a-zA-Z0-9._-]{1,180}\.md$/i.test(file.filename) ||
           /^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(file.filename))
         throw new Error('Geçersiz belge adı: ' + file.filename);

@@ -34,6 +34,7 @@ import {
   type DecisionGate,
   type DetectedIde,
   type FallbackPolicy,
+  type BlueprintLintReport,
   type GeneratedMdFile,
   type PoolCooldown,
   type ProviderId,
@@ -68,6 +69,7 @@ interface DebateStageProps {
   onStartRedTeam: (seatId?: string) => Promise<void>;
   onStartChallenge: (question: string, targetSeatId?: string) => Promise<void>;
   onForkSession: (options: { forkLabel?: string; extraConstraint?: string }) => Promise<void>;
+  onRerun?: () => void;
   onStartSynthesis: (judge: {
     provider: ProviderId;
     model: string;
@@ -102,7 +104,7 @@ interface DebateStageProps {
     provider: ProviderId;
     model: string;
   }) => Promise<void>;
-  onBlueprintFileUpdated: (file: GeneratedMdFile) => void;
+  onBlueprintFileUpdated: (sessionId: string, file: GeneratedMdFile, lint?: BlueprintLintReport) => void;
   onAbort: () => Promise<void>;
   onSeatsChange: (seats: SeatConfig[]) => void;
 }
@@ -288,6 +290,7 @@ export function DebateStage({
   onStartRedTeam,
   onStartChallenge,
   onForkSession,
+  onRerun,
   onStartSynthesis,
   onUpdateDecisionGates,
   onExtractGates,
@@ -440,6 +443,7 @@ export function DebateStage({
     }
   };
 
+  const { t } = useI18n();
   const nextRoundNum = session.rounds.length + 1;
   const activeSeatCount = session.seats.filter((s) => s.enabled).length;
 
@@ -511,6 +515,16 @@ export function DebateStage({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {onRerun && (
+            <button
+              type="button"
+              onClick={onRerun}
+              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] text-zinc-300 hover:text-white"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {t('Farklı modellerle baştan çalıştır', 'Re-run with different models')}
+            </button>
+          )}
           {activeStage === 'debate' && (
             <>
               <div className="flex items-center gap-1">
